@@ -1,0 +1,9 @@
+/* Paper Mono：只用于数字和拉丁字符（计时、进度、快捷键、标注）。
+   SIL Open Font License 1.1，许可证见 /fonts/OFL-PaperMono.txt */
+@font-face {
+  font-family: "Paper Mono";
+  src: url("/fonts/PaperMono-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+}

@@ -1,0 +1,43 @@
+appId: dev.lemon.chronus
+productName: Chronus
+copyright: Copyright © 2026 lemon
+directories:
+  # 图标在 build/ 里：icon.svg 是源文件，icon.png 由 npm run icon 生成，打包用的是后者
+  buildResources: build
+  output: release
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+  - '!**/*.map'
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.education
+  # 没有开发者证书。这里必须写 '-'（临时签名），不能写 null：
+  # null 是完全不签名，那样的应用在 Apple 芯片上启动不了。
+  # 临时签名配加固运行时会让应用打不开，所以关掉加固运行时。
+  # 没有公证：首次打开要在「系统设置 → 隐私与安全性」里放行一次。
+  identity: '-'
+  hardenedRuntime: false
+dmg:
+  sign: false
+# 安装包发布到公开的代码仓库；应用启动后从这里检查更新（公开仓库不需要令牌）
+publish:
+  provider: github
+  owner: Lemonnnnnnnnnnn
+  repo: Chronus
+  releaseType: release

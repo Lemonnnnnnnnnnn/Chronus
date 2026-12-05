@@ -1,0 +1,88 @@
+/*
+ * Chronus 设计变量 ——「制图纸」
+ * 暖纸底 + 淡蓝灰网格；无圆角；信息之间用发丝线分割；朱砂色只给可点击和选中态。
+ * 参考：paper.design/mono（纸色、网格、发丝线、硬投影）
+ */
+:root {
+  color-scheme: light;
+
+  /* 纸与墨 */
+  --paper: #f4f2ec;
+  --surface: #fcfbf8;
+  --ink: #1f1d1a;
+  --ink-2: #59544c;
+  --ink-3: #9b9488;
+
+  /* 线：内部分割用 line，结构边框用 line-strong */
+  --line: #e4dfd5;
+  --line-strong: #c8c0b2;
+
+  /* 面：悬停、隔行、次级区块 */
+  --tint: #f0ece4;
+
+  /* 强调（朱砂） */
+  --accent: #b8431c;
+  --accent-hover: #a23a16;
+  --accent-soft: #f6e4dc;
+  --on-accent: #fffdf9;
+  --selection: #f1d5c8;
+
+  /* 对错（只在提交后出现） */
+  --ok: #2a7a55;
+  --ok-soft: #e6f1ea;
+  --bad: #b5362b;
+  --bad-soft: #f9e6e3;
+
+  /* 制图蓝：网格、刻度、辅助标注 */
+  --blue: #3f6fb5;
+  --blue-ink: #86a3cf;
+  --grid: #ccd4e3;
+  --grid-minor: rgba(96, 118, 160, 0.13);
+
+  --shadow-2: 2px 2px 0 rgba(31, 29, 26, 0.08);
+  --shadow-accent: 3px 3px 0 rgba(184, 67, 28, 0.2);
+
+  --radius: 0;
+
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "Paper Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
+
+  /* 版心：内容栏宽度 760，正文列 648 */
+  --sheet-w: 760px;
+  --content-w: 648px;
+  --pad-x: 56px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --paper: #141311;
+  --surface: #1b1917;
+  --ink: #e8e3db;
+  --ink-2: #aba397;
+  --ink-3: #7a7268;
+
+  --line: #2a2724;
+  --line-strong: #3d3731;
+
+  --tint: #22201c;
+
+  --accent: #e2754d;
+  --accent-hover: #ec8760;
+  --accent-soft: #32201a;
+  --on-accent: #1b1210;
+  --selection: #4d2b21;
+
+  --ok: #62be8e;
+  --ok-soft: #1c2b23;
+  --bad: #e57262;
+  --bad-soft: #35201c;
+
+  --blue: #7fa6dd;
+  --blue-ink: #5c7297;
+  --grid: #22262d;
+  --grid-minor: rgba(160, 180, 220, 0.05);
+
+  --shadow-2: 2px 2px 0 rgba(0, 0, 0, 0.4);
+  --shadow-accent: 3px 3px 0 rgba(0, 0, 0, 0.35);
+}

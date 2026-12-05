@@ -1,0 +1,51 @@
+import type { Bank } from './bank'
+import type { BankInfo } from '../shared/types'
+
+/** 模块的固定展示顺序（大致按行测卷面顺序） */
+export const MODULE_ORDER = ['常识判断', '政治理论', '言语理解与表达', '数量关系', '判断推理', '资料分析']
+
+const rank = (m: string) => {
+  const i = MODULE_ORDER.indexOf(m)
+  return i < 0 ? MODULE_ORDER.length : i
+}
+
+/** 题库概览：各模块和大类的可作答题数、可选的年份和地区 */
+export function bankInfo(bank: Bank): BankInfo {
+  const rows = bank.query<{ module: string; category: string; n: number }>(
+    'SELECT module, category, COUNT(*) AS n FROM questions WHERE broken = 0 GROUP BY 1, 2 ORDER BY 3 DESC',
+  )
+  const byModule = new Map<string, { category: string; count: number }[]>()
+  for (const r of rows) byModule.set(r.module, [...(byModule.get(r.module) ?? []), { category: r.category, count: r.n }])
+  const modules = [...byModule.entries()]
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([module, categories]) => ({
+      module,
+      count: categories.reduce((s, c) => s + c.count, 0),
+      categories,
+    }))
+
+  // 年份、地区按题目去重：同一道题可能出现在多套卷子里
+  const years = bank.query<{ value: number; count: number }>(
+    `SELECT p.year AS value, COUNT(DISTINCT p.qid) AS count
+       FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0
+      WHERE p.year IS NOT NULL
+      GROUP BY p.year
+      ORDER BY p.year DESC`,
+  )
+  const regions = bank.query<{ value: string; count: number }>(
+    `SELECT p.region AS value, COUNT(DISTINCT p.qid) AS count
+       FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0
+      WHERE p.region IS NOT NULL
+      GROUP BY p.region
+      ORDER BY count DESC, value`,
+  )
+
+  return {
+    subject: bank.info?.subject ?? 'xingce',
+    version: bank.info?.version ?? '',
+    questions: modules.reduce((s, m) => s + m.count, 0),
+    modules,
+    years,
+    regions,
+  }
+}

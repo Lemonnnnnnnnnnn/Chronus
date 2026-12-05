@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Chronus 的应用图标：和应用左上角的字标「Chronus.」同一个想法 —— 方形笔画拼成的 C，加一个朱砂色方点。
+       底是暖纸色的圆角方块，笔画是墨色。改这个文件后运行 npm run icon 重新生成 build/icon.png。 -->
+  <rect width="1024" height="1024" rx="229" fill="#f4f2ec"/>
+  <path d="M 642 264 H 202 V 760 H 642" fill="none" stroke="#1f1d1a" stroke-width="120"/>
+  <rect x="746" y="684" width="136" height="136" fill="#b8431c"/>
+</svg>

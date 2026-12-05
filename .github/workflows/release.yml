@@ -1,0 +1,57 @@
+# 发布：推送 v 开头的标签（比如 v0.1.0）时，在 Windows 和 macOS 上各打一个安装包，
+# 一起传到代码仓库的 Release 里。应用里的自动更新就是从这个 Release 取安装包。
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# 两个平台都没有签名证书（个人自用，不进应用商店）：
+#   Windows 安装包没有签名，首次运行时系统会提示「Windows 已保护你的电脑」，选「更多信息 → 仍要运行」。
+#   macOS 只做临时签名（electron-builder.yml 里的 identity: '-'），首次打开要在「系统设置 → 隐私与安全性」里放行。
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+# 要往 Release 里传文件
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      # 一个平台失败了，另一个平台照常发布，免得为了重试把好的那半也重打一遍
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            args: --win
+          # GitHub 的 macos-latest 是 Apple 芯片的机器
+          - name: macOS arm64
+            os: macos-latest
+            args: --mac
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # package.json 的 allowScripts 里列了哪些依赖允许跑安装脚本（Electron 要在这一步下载程序文件）
+      - run: npm ci
+
+      # 类型检查 + 网页 + 主进程（build/icon.png 已在仓库里，不用再生成）
+      - run: npm run build
+
+      - run: npm test
+
+      # 两个任务会往同一个 Release 里传文件：electron-builder 遇到「Release 已存在」会直接复用它
+      - run: npx electron-builder ${{ matrix.args }} --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

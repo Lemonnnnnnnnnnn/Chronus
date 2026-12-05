@@ -1,0 +1,225 @@
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { BANK_MANIFEST_PATH, BankManifestSchema, type BankManifest, type BankPackage } from '../server/sync/bank'
+import { openPack, writePack } from '../server/sync/pack'
+
+/**
+ * 把本地题库发布到私有仓库，供其它设备下载。
+ *
+ *   npm run bank:publish -- [--bank data/bank/xingce] [--repo Lemonnnnnnnnnnn/chronus-data] [--pack-only] [--replace]
+ *
+ * 做的事：
+ *   1. 把 img/ 目录里的图片打成一个图片包 <科目>.imgpack（应用按索引随机读，不用解包）
+ *   2. 在仓库里建一个 Release（标签 bank-<科目>-<版本>），上传 <科目>.db 和图片包两个附件
+ *      —— 题库文件超过 GitHub 普通文件的 100 MB 上限，只能当附件放
+ *   3. 更新仓库里的 bank/manifest.json：版本、Release 标签、各附件的大小和 SHA-256
+ *
+ * 上传用本机登录的 gh 命令行。--pack-only 只做第 1 步，不碰 GitHub。
+ * 题库只允许个人使用：仓库必须是私有的，脚本会先确认。
+ */
+
+const README = `# chronus-data
+
+Chronus 的数据仓库。**这是私有仓库**：题库仅限个人使用，不要把它改成公开，也不要把里面的文件分享给别人。
+
+- \`records/<设备代号>/<年-月>.jsonl\`：做题记录。每台设备只写自己的文件，应用会自动同步，不用手动改。
+- \`bank/manifest.json\`：题库清单（版本、附件大小和校验值）。
+- Release \`bank-<科目>-<版本>\`：题库文件和图片包，各台设备从这里下载。
+
+发布新题库用项目里的 \`npm run bank:publish\`。
+`
+
+interface Args {
+  bank: string
+  repo: string
+  packOnly: boolean
+  replace: boolean
+}
+
+function parseArgs(): Args {
+  const argv = process.argv.slice(2)
+  const get = (flag: string): string | undefined => {
+    const i = argv.indexOf(flag)
+    return i >= 0 ? argv[i + 1] : undefined
+  }
+  return {
+    bank: get('--bank') ?? path.resolve('data', 'bank', 'xingce'),
+    repo: get('--repo') ?? 'Lemonnnnnnnnnnn/chronus-data',
+    packOnly: argv.includes('--pack-only'),
+    replace: argv.includes('--replace'),
+  }
+}
+
+const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+const mb = (bytes: number): string => `${(bytes / 1048576).toFixed(1)} MB`
+
+/** 跑一条 gh 命令。探测「文件在不在」时会正常地拿到 404，所以不把 gh 的错误输出直接打到屏幕上，失败时并进错误信息里 */
+const gh = (args: string[]): string => {
+  try {
+    return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  } catch (err) {
+    const detail = err && typeof err === 'object' && 'stderr' in err ? String(err.stderr).trim() : ''
+    throw new Error(`gh ${args.slice(0, 3).join(' ')} 失败${detail ? `：${detail}` : ''}`)
+  }
+}
+
+function fail(message: string): never {
+  console.error(`\n${message}`)
+  process.exit(1)
+}
+
+/** 题库文件里的版本和可作答的题数 */
+function readBankMeta(file: string): { version: string; questions: number } {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const version = (db.prepare("SELECT value FROM meta WHERE key = 'version'").get() as { value: string } | undefined)?.value
+    if (!version) fail(`${file} 里没有版本信息（meta.version），先用导入脚本重新生成`)
+    // 行测题库用 broken 标出缺材料、做不了的题；别的科目没有这一列就是全部
+    const total = (sql: string) => Number((db.prepare(sql).get() as { n: number }).n)
+    let questions: number
+    try {
+      questions = total('SELECT COUNT(*) AS n FROM questions WHERE broken = 0')
+    } catch {
+      questions = total('SELECT COUNT(*) AS n FROM questions')
+    }
+    return { version, questions }
+  } finally {
+    db.close()
+  }
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs()
+  const started = Date.now()
+  const dir = path.resolve(args.bank)
+  const subject = path.basename(dir) as 'xingce' | 'shenlun'
+  const dbFile = path.join(dir, `${subject}.db`)
+  const imgDir = path.join(dir, 'img')
+  const packFile = path.join(dir, `${subject}.imgpack`)
+  if (!existsSync(dbFile)) fail(`找不到题库文件 ${dbFile}`)
+  if (!existsSync(imgDir)) fail(`找不到图片目录 ${imgDir}`)
+
+  const meta = readBankMeta(dbFile)
+  const names = readdirSync(imgDir)
+  console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题，图片 ${names.length} 个`)
+
+  // ---------- 1. 图片包 ----------
+  process.stdout.write('正在打包图片…')
+  const pack = writePack(imgDir, names, packFile)
+  console.log(` ${mb(pack.bytes)}，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒`)
+
+  // 抽查：从包里读一批，和目录里的文件逐字节比对
+  const reader = openPack(packFile)
+  try {
+    for (let i = 0; i < names.length; i += Math.max(1, Math.floor(names.length / 300))) {
+      const name = names[i]!
+      const fromPack = reader.read(name)
+      if (!fromPack || !fromPack.equals(readFileSync(path.join(imgDir, name)))) fail(`抽查失败：图片包里的 ${name} 和原文件不一样`)
+    }
+    if (reader.size !== names.length) fail(`图片包里有 ${reader.size} 个文件，目录里有 ${names.length} 个`)
+  } finally {
+    reader.close()
+  }
+  console.log('抽查通过。')
+
+  if (args.packOnly) return
+
+  // ---------- 2. 仓库 ----------
+  const [owner, repo] = args.repo.split('/')
+  if (!owner || !repo || args.repo.includes(' ')) fail('--repo 要写成 owner/repo 的形式')
+  const api = (args: string[]): string => gh(['api', ...args])
+  const info = JSON.parse(api([`repos/${owner}/${repo}`])) as { private: boolean; full_name: string }
+  if (!info.private) fail(`${info.full_name} 是公开仓库。题库只允许个人使用，不能放在公开仓库里，请先把它改成私有`)
+  console.log(`仓库 ${info.full_name}（私有）`)
+
+  /** 仓库里有没有某个路径 */
+  const exists = (path: string): boolean => {
+    try {
+      api([`repos/${owner}/${repo}/contents/${path}`])
+      return true
+    } catch {
+      return false
+    }
+  }
+  /** 新建或者覆盖仓库里的一个文本文件 */
+  const putFile = (path: string, content: string, message: string): void => {
+    const file = `repos/${owner}/${repo}/contents/${path}`
+    const put = ['-X', 'PUT', file, '-f', `message=${message}`, '-f', `content=${Buffer.from(content, 'utf8').toString('base64')}`]
+    try {
+      const sha = (JSON.parse(api([file])) as { sha?: string }).sha
+      if (sha) put.push('-f', `sha=${sha}`)
+    } catch {
+      /* 文件还不存在 */
+    }
+    api(put)
+  }
+
+  // Release 必须挂在某个提交上，空仓库建不了：先放一份说明文件当作首个提交
+  if (!exists('README.md')) {
+    putFile('README.md', README, 'init')
+    console.log('写入了 README.md（仓库的首个提交）')
+  }
+
+  // ---------- 3. Release ----------
+  const tag = `bank-${subject}-${meta.version.replace(/\+/g, '-')}`
+  const dbBytes = readFileSync(dbFile)
+  const pkg: BankPackage = {
+    version: meta.version,
+    builtAt: new Date().toISOString(),
+    questions: meta.questions,
+    releaseTag: tag,
+    files: {
+      db: { asset: `${subject}.db`, bytes: dbBytes.length, sha256: sha256(dbBytes) },
+      images: { asset: `${subject}.imgpack`, bytes: statSync(packFile).size, sha256: pack.sha256, count: pack.count },
+    },
+  }
+  if (exists(`releases/tags/${tag}`)) {
+    if (!args.replace) fail(`Release ${tag} 已经存在。同样的版本号不要重复发布；确实要覆盖请加 --replace`)
+    console.log(`删除已有的 Release ${tag}`)
+    gh(['release', 'delete', tag, '--yes', '--repo', args.repo])
+  }
+
+  console.log(`正在上传 ${mb(dbBytes.length)} + ${mb(pkg.files.images!.bytes)}…（要看网速，可能要几分钟）`)
+  gh([
+    'release',
+    'create',
+    tag,
+    dbFile,
+    packFile,
+    '--repo',
+    args.repo,
+    '--title',
+    `${subject === 'xingce' ? '行测' : '申论'}题库 ${meta.version}`,
+    '--notes',
+    `题库文件和图片包，供 Chronus 下载。${meta.questions} 题，图片 ${pack.count} 个。`,
+  ])
+  console.log(`Release ${tag} 建好了`)
+
+  // ---------- 4. 清单 ----------
+  // 最后才写清单：附件没传完的话，各台设备不会知道有新版本
+  let manifest: BankManifest = { subjects: {} }
+  if (exists(BANK_MANIFEST_PATH)) {
+    const raw = api(['-H', 'Accept: application/vnd.github.raw+json', `repos/${owner}/${repo}/contents/${BANK_MANIFEST_PATH}`])
+    try {
+      manifest = BankManifestSchema.parse(JSON.parse(raw))
+    } catch {
+      fail(`仓库里的 ${BANK_MANIFEST_PATH} 读不懂，请先检查它再发布`)
+    }
+  }
+  manifest.subjects[subject] = pkg
+  putFile(BANK_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, `${subject} ${meta.version}`)
+  console.log(`清单 ${BANK_MANIFEST_PATH} 已更新`)
+
+  console.log(`\n完成，用时 ${((Date.now() - started) / 1000).toFixed(0)} 秒`)
+  console.log(`  版本   ${pkg.version}`)
+  console.log(`  Release ${tag}`)
+  console.log(`  题库   ${mb(pkg.files.db.bytes)}  ${pkg.files.db.sha256}`)
+  console.log(`  图片包 ${mb(pkg.files.images!.bytes)}  ${pkg.files.images!.sha256}`)
+}
+
+main().catch((err: unknown) => {
+  fail(`出错了：${err instanceof Error ? err.message : String(err)}`)
+})

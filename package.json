@@ -1,0 +1,57 @@
+{
+  "name": "chronus",
+  "productName": "Chronus",
+  "version": "0.1.0",
+  "description": "Chronus —— 个人公考刷题应用（行测 + 申论）",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main.mjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n web,api -c cyan,yellow \"vite\" \"tsx watch --clear-screen=false server/standalone.ts\"",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"server/**/*.test.ts\"",
+    "build:web": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "npm run typecheck && npm run build:web && npm run build:electron",
+    "electron:dev": "node scripts/electron-dev.mjs",
+    "smoke": "node scripts/electron-smoke.mjs",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --dir",
+    "bank:import": "tsx scripts/import-xingce.ts",
+    "bank:publish": "tsx scripts/publish-bank.ts",
+    "fake:github": "tsx scripts/fake-github.ts",
+    "icon": "node scripts/build-icon.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "electron-updater": "^6.8.11",
+    "hono": "^4.13.23",
+    "webp-wasm": "^1.0.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "dompurify": "^3.5.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "allowScripts": {
+    "electron@45.6.1": true,
+    "electron-winstaller@5.4.0": true,
+    "esbuild@0.28.2": true
+  },
+  "author": "lemon"
+}

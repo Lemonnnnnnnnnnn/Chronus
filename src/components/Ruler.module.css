@@ -1,0 +1,72 @@
+/* 刻度尺：高度里藏着短刻度，底边是长刻度 */
+.ruler {
+  position: relative;
+  display: flex;
+  height: 18px;
+  border-bottom: 1px solid var(--line);
+  background:
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(100% / var(--n))) right bottom / 100% 7px
+      no-repeat,
+    linear-gradient(var(--line-strong), var(--line-strong)) left bottom / 1px 9px no-repeat,
+    linear-gradient(var(--line-strong), var(--line-strong)) right bottom / 1px 9px no-repeat;
+}
+
+.tick {
+  position: relative;
+  flex: 1 1 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: none;
+  cursor: default;
+}
+
+.tick:last-of-type {
+  border-right: 0;
+}
+
+/* 可点的格子（已答或当前）给一个 hover 提示 */
+.tick.correct,
+.tick.wrong,
+.tick.timeout,
+.tick.current {
+  cursor: pointer;
+}
+
+.tick.correct:hover,
+.tick.wrong:hover,
+.tick.timeout:hover,
+.tick.current:hover {
+  background-color: var(--tint);
+}
+
+/* 当前题：一道竖线，顶到上沿 */
+.tick.current::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  margin-left: 1px;
+  background: var(--accent);
+  content: "";
+}
+
+.tick.current:last-of-type::after {
+  right: 0;
+  left: auto;
+  margin-left: 0;
+}
+
+.tick.correct {
+  box-shadow: inset 0 -4px 0 var(--ok);
+}
+
+.tick.wrong {
+  box-shadow: inset 0 -4px 0 var(--bad);
+}
+
+.tick.timeout {
+  box-shadow: inset 0 -4px 0 var(--line-strong);
+}

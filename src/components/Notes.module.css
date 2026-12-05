@@ -1,0 +1,115 @@
+.notes {
+  margin-top: 24px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.head:hover .label {
+  color: var(--ink-2);
+}
+
+.caret {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.head .label {
+  flex-shrink: 0;
+}
+
+.teaser {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body {
+  margin: 0;
+  padding: 4px 0 8px 32px;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.entry dt {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.entry dd {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 15.5px;
+  line-height: 1.85;
+}
+
+.entry b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.steps,
+.bullets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 8px;
+}
+
+.steps li + li,
+.bullets li + li {
+  margin-top: 6px;
+}
+
+.stepNo {
+  color: var(--blue-ink);
+  font-size: 13px;
+  line-height: 1.85;
+}
+
+.bullets li {
+  position: relative;
+  padding-left: 14px;
+}
+
+.bullets li::before {
+  position: absolute;
+  top: 0.82em;
+  left: 0;
+  width: 6px;
+  height: 1px;
+  background: var(--ink-3);
+  content: "";
+}

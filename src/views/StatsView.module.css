@@ -1,0 +1,336 @@
+.body {
+  flex: 1;
+  padding: 40px var(--pad-x) 80px;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: center;
+  margin-bottom: 28px;
+}
+
+.head :global(.label) {
+  margin: 0;
+}
+
+.error {
+  padding: 10px 14px;
+  border-left: 2px solid var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 14px;
+}
+
+.loading,
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  padding: 80px 0;
+  color: var(--ink-2);
+}
+
+.loading {
+  display: block;
+  padding: 48px 0;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+/* ---------- 总览数字：四格，竖发丝线分隔 ---------- */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.kpi {
+  padding: 20px 12px 20px 24px;
+  border-left: 1px solid var(--line);
+}
+
+.kpi:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.kpiValue {
+  color: var(--ink);
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.kpiLabel {
+  margin-top: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
+
+.kpiSub {
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---------- 分区 ---------- */
+.block {
+  margin-top: 44px;
+}
+
+.block > :global(.label),
+.blockHead :global(.label) {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.blockHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: baseline;
+}
+
+.readout {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* ---------- 趋势图 ---------- */
+.chart {
+  display: block;
+  width: 100%;
+  height: 132px;
+}
+
+.gridline {
+  fill: var(--line);
+}
+
+.baseline {
+  fill: var(--line-strong);
+}
+
+.col {
+  outline: none;
+}
+
+.colOff {
+  fill: transparent;
+}
+
+.colOn {
+  fill: var(--tint);
+}
+
+.barOk {
+  fill: var(--ink);
+}
+
+.barBad {
+  fill: var(--bad);
+}
+
+.axis {
+  position: relative;
+  height: 20px;
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.tickFirst {
+  transform: none;
+}
+
+.tickLast {
+  transform: translateX(-100%);
+}
+
+/* ---------- 模块和大类 ---------- */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th {
+  padding: 8px;
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table th:first-child,
+.table td:first-child {
+  text-align: left;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+
+.table td {
+  padding: 11px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.moduleRow td {
+  color: var(--ink);
+}
+
+.moduleRow td:first-child {
+  font-weight: 600;
+}
+
+/* 大类缩进，字色淡一档；只练过模块里的一部分大类时也按这个层级看 */
+.categoryRow td:first-child {
+  padding-left: 20px;
+  color: var(--ink-2);
+}
+
+.categoryRow td:not(:first-child) {
+  color: var(--ink-2);
+}
+
+.bar {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.track {
+  display: inline-block;
+  width: 96px;
+  height: 6px;
+  background: var(--tint);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+
+.fillBlue {
+  background: var(--blue);
+}
+
+.dim {
+  color: var(--ink-3);
+}
+
+/* ---------- 最耗时的题 ---------- */
+.slow {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.slowRow {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 44px 88px 56px;
+  gap: 12px;
+  align-items: baseline;
+  width: calc(100% + 14px);
+  margin-left: -14px;
+  padding: 12px 0 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.slowRow:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.slowNo {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.slowMain {
+  display: block;
+  min-width: 0;
+}
+
+.slowTitle {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.slowStem {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slowResult {
+  font-size: 13px;
+  text-align: right;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+.slowTime {
+  font-size: 14px;
+  text-align: right;
+}
+
+.slowDate {
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: right;
+}
+
+@media (max-width: 800px) {
+  .body {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+
+  .kpis {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .kpi:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .kpi:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}

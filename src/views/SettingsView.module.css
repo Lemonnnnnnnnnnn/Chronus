@@ -1,0 +1,142 @@
+.body {
+  flex: 1;
+  padding: 40px var(--pad-x) 80px;
+}
+
+.body > :global(.label) {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.rows {
+  border-bottom: 1px solid var(--line);
+}
+
+/* 左边一列小标题，右边内容；中间一道竖发丝线 */
+.row {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+}
+
+.rows .row:first-child {
+  border-top: 1px solid var(--line-strong);
+}
+
+.rowTitle {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.rowBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
+}
+
+.rowDesc {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.rowBody :global(.cells) {
+  align-self: flex-start;
+}
+
+.keyForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.input {
+  flex: 1 1 240px;
+  height: 40px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.input::placeholder {
+  color: var(--ink-3);
+  font-family: var(--font-sans);
+}
+
+.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.status {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.statusBad {
+  color: var(--bad);
+}
+
+.statusOk {
+  color: var(--ok);
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.facts dt {
+  display: inline-block;
+  width: 88px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.facts dd {
+  display: inline;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.path {
+  margin-left: 88px;
+  overflow-wrap: anywhere;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+@media (max-width: 800px) {
+  .body {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+
+  .row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .rowBody {
+    padding-left: 0;
+    border-left: 0;
+  }
+}

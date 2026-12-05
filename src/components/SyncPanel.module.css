@@ -1,0 +1,223 @@
+/* 设置页「同步」：一行连接状态，下面每个科目的题库一行；下载进度是一根细线 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.desc,
+.help {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.help {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.help b {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.help a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.help a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 输入框和上面的智谱 Key 一致 */
+.input {
+  flex: 1 1 240px;
+  height: 40px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.input::placeholder {
+  color: var(--ink-3);
+  font-family: var(--font-sans);
+}
+
+.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* ---------- 连接状态 ---------- */
+/* 左边是连接信息和上次同步，右边上下两排按钮 */
+.connected {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.info {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 3px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  background: var(--ok);
+}
+
+.dot[data-bad='true'] {
+  background: var(--bad);
+}
+
+.lead {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fact {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.fact b {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-end;
+}
+
+.actionsRow {
+  display: flex;
+  gap: 2px;
+}
+
+.status {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.status b {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+/* ---------- 题库 ---------- */
+.banks {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.bank {
+  display: grid;
+  grid-template-columns: 76px 1fr auto;
+  gap: 16px;
+  align-items: center;
+  min-height: 56px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.bankName {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.bankInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.bankMain {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bankSub {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.bankSub b {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.progress {
+  color: var(--ink-2);
+}
+
+/* 下载进度：发丝线里的一根制图蓝 */
+.bar {
+  display: block;
+  height: 2px;
+  margin: 4px 0 3px;
+  background: var(--line);
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  transition: width 0.2s ease;
+}
+
+.bankAction {
+  min-width: 72px;
+  text-align: right;
+}

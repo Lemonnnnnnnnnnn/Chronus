@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>答题页 · 静态稿 · 制图纸风</title>
+<style>
+/* 站点字体在应用的 public/fonts 下，经开发服务器访问；单独打开本文件时会退回到系统等宽字体 */
+@font-face { font-family: "Paper Mono"; src: url("/fonts/PaperMono-Variable.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
+/* ---------- 设计变量：制图纸（与应用 src/styles/tokens.css 保持一致） ---------- */
+:root {
+  --paper: #f4f2ec; --surface: #fcfbf8;
+  --ink: #1f1d1a; --ink-2: #59544c; --ink-3: #9b9488;
+  --line: #e4dfd5; --line-strong: #c8c0b2; --tint: #f0ece4;
+  --accent: #b8431c; --accent-hover: #a23a16; --accent-soft: #f6e4dc; --on-accent: #fffdf9;
+  --ok: #2a7a55; --ok-soft: #e6f1ea; --bad: #b5362b; --bad-soft: #f9e6e3;
+  --blue: #3f6fb5; --blue-ink: #86a3cf;
+  --font: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "Paper Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
+}
+[data-theme="dark"] {
+  --paper: #141311; --surface: #1b1917;
+  --ink: #e8e3db; --ink-2: #aba397; --ink-3: #7a7268;
+  --line: #2a2724; --line-strong: #3d3731; --tint: #22201c;
+  --accent: #e2754d; --accent-hover: #ec8760; --accent-soft: #32201a; --on-accent: #1b1210;
+  --ok: #62be8e; --ok-soft: #1c2b23; --bad: #e57262; --bad-soft: #35201c;
+  --blue: #7fa6dd; --blue-ink: #5c7297;
+}
+
+/* ---------- 稿纸：纸色 + 制图网格 ---------- */
+body {
+  margin: 0; font-family: var(--font); font-size: 15px; line-height: 1.6; color: var(--ink);
+  background-color: #f4f2ec;
+  background-image:
+    linear-gradient(rgba(96, 118, 160, .13) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(96, 118, 160, .13) 1px, transparent 1px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cpath d='M.5 0v120' stroke='%23ccd4e3' stroke-dasharray='6 6'/%3E%3Cpath d='M0 .5h120' stroke='%23ccd4e3'/%3E%3C/svg%3E");
+  background-size: 24px 24px, 24px 24px, 120px 120px;
+  -webkit-font-smoothing: antialiased;
+}
+.doc { width: 760px; margin: 0 auto; padding: 48px 0 120px; }
+.cap {
+  display: flex; justify-content: space-between; margin: 0 0 10px;
+  font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: #3f6fb5;
+}
+.cap + .sheet { margin-bottom: 64px; }
+
+/* 图纸栏：无网格的纸面，两侧发丝线压边，四角定位标记 */
+.sheet {
+  position: relative; display: flex; flex-direction: column;
+  width: 760px; min-height: 740px; background: var(--surface); color: var(--ink);
+  border-left: 1px solid var(--line-strong); border-right: 1px solid var(--line-strong);
+  box-shadow: 0 12px 40px rgba(31, 29, 26, .08);
+}
+.sheet[data-theme="dark"] { box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+.sheet::before, .sheet::after {
+  content: ""; position: absolute; width: 9px; height: 9px; border: 0 solid var(--blue-ink); pointer-events: none;
+}
+.sheet::before { top: 8px; left: 8px; border-top-width: 1px; border-left-width: 1px; }
+.sheet::after { right: 8px; bottom: 8px; border-right-width: 1px; border-bottom-width: 1px; }
+
+/* ---------- 顶栏 + 刻度尺进度 ---------- */
+.bar {
+  display: flex; align-items: center; gap: 20px;
+  height: 56px; padding: 0 56px; border-bottom: 1px solid var(--line);
+}
+.exit {
+  flex-shrink: 0; height: 32px; margin-left: -10px; padding: 0 10px;
+  border: 0; background: none; color: var(--ink-3); font: 500 13px var(--font); cursor: pointer;
+}
+.exit:hover { color: var(--ink); background: var(--tint); }
+.crumb { font-size: 13px; color: var(--ink-3); }
+.crumb b { font-weight: 600; color: var(--ink-2); }
+.bar .sep { width: 1px; height: 14px; background: var(--line-strong); }
+.bar .right { display: flex; align-items: center; gap: 20px; margin-left: auto; }
+.timer { font-family: var(--mono); font-size: 16px; font-weight: 500; letter-spacing: .02em; }
+.timer.late { color: var(--accent); }
+.count { font-family: var(--mono); font-size: 13px; color: var(--ink-3); }
+.count b { font-weight: 500; color: var(--ink); }
+
+.ruler { position: relative; height: 16px; border-bottom: 1px solid var(--line); }
+.ruler i { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); border-right: 2px solid var(--accent); }
+.ruler::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px calc(100% / 15)) left bottom / 100% 6px no-repeat,
+    repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px calc(100% / 15)) left bottom / 100% 11px no-repeat,
+    linear-gradient(var(--line-strong), var(--line-strong)) right bottom / 1px 11px no-repeat;
+}
+
+/* ---------- 题目 ---------- */
+.content { flex: 1; width: 648px; margin: 0 auto; padding: 32px 0 40px; }
+.meta {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+  padding-bottom: 12px; margin-bottom: 24px; border-bottom: 1px solid var(--line);
+  font-size: 13px; color: var(--ink-3);
+}
+.meta .no { font-family: var(--mono); font-size: 12px; color: var(--blue-ink); }
+.stem, .ask { margin: 0; font-size: 18px; line-height: 1.85; letter-spacing: .012em; }
+.ask { margin-top: 12px; font-weight: 500; }
+
+/* 选项：发丝线分隔的列表，不是一个个卡片 */
+.options { list-style: none; margin: 28px 0 0; padding: 0; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+.opt {
+  position: relative; display: grid; grid-template-columns: 26px 1fr auto; align-items: start; gap: 16px;
+  padding: 14px 16px 14px 14px; border-bottom: 1px solid var(--line);
+  font-size: 17px; line-height: 1.65; cursor: pointer;
+}
+.opt:last-child { border-bottom: 0; }
+.opt:hover { background: var(--tint); }
+.key {
+  box-sizing: border-box; width: 26px; height: 26px; margin-top: 1px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-strong); font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--ink-2);
+}
+.note { align-self: center; font-size: 12px; font-weight: 600; letter-spacing: .12em; white-space: nowrap; }
+
+.opt.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.opt.sel .key { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.opt.ok { background: var(--ok-soft); box-shadow: inset 3px 0 0 var(--ok); }
+.opt.ok .key { background: var(--ok); border-color: var(--ok); color: #fcfbf8; }
+.opt.ok .note { color: var(--ok); }
+.opt.bad { background: var(--bad-soft); box-shadow: inset 3px 0 0 var(--bad); }
+.opt.bad .key { background: var(--bad); border-color: var(--bad); color: #fcfbf8; }
+.opt.bad .note { color: var(--bad); }
+.opt.dim, .opt.dim:hover { background: none; color: var(--ink-3); cursor: default; }
+.opt.dim .key { border-color: var(--line); color: var(--ink-3); }
+
+/* ---------- 结果与解析 ---------- */
+.result { display: flex; align-items: baseline; gap: 14px; margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line-strong); }
+.verdict { font-size: 16px; font-weight: 600; color: var(--bad); }
+.detail { font-size: 14px; color: var(--ink-2); }
+.label { font-size: 12px; font-weight: 600; letter-spacing: .24em; color: var(--ink-3); }
+.exp { margin-top: 24px; }
+.exp p { margin: 12px 0 0; font-size: 16px; line-height: 1.9; color: var(--ink-2); }
+.exp p:first-of-type { color: var(--ink); }
+
+.ai { margin-top: 28px; padding-top: 20px; border-top: 1px dashed var(--line-strong); }
+.ai-head { display: flex; align-items: center; gap: 12px; }
+.ai-head .label { color: var(--accent); }
+.pill { font-family: var(--mono); font-size: 12px; color: var(--ink-3); border: 1px solid var(--line-strong); padding: 2px 8px; }
+.ai-head .more { margin-left: auto; font-size: 13px; color: var(--ink-3); }
+.ai-body p { margin: 10px 0 0; font-size: 15.5px; line-height: 1.85; color: var(--ink-2); }
+.ai-body b { font-weight: 600; color: var(--ink); }
+.ai-body .hl { color: var(--accent); font-weight: 600; }
+.ai-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; margin-top: 16px; padding: 14px 16px;
+  border: 1px dashed var(--line-strong); background: none;
+  font: 500 15px var(--font); color: var(--accent); cursor: pointer;
+}
+.ai-row:hover { background: var(--accent-soft); border-color: var(--accent); }
+.ai-row small { margin-left: auto; font: 400 12px var(--font); color: var(--ink-3); }
+
+/* ---------- 底栏 ---------- */
+.actions {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 72px; padding: 0 40px 0 56px; border-top: 1px solid var(--line);
+}
+.hints { display: flex; align-items: center; gap: 18px; font-size: 13px; color: var(--ink-3); }
+.hints span { display: inline-flex; align-items: center; gap: 6px; }
+kbd {
+  font-family: var(--mono); font-size: 12px; line-height: 1; color: var(--ink-2);
+  border: 1px solid var(--line-strong); padding: 4px 6px 3px; background: var(--surface);
+}
+.btn {
+  display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 18px;
+  border: 1px solid transparent; cursor: pointer; font: 500 15px var(--font);
+}
+.btn kbd { color: rgba(255, 253, 249, .85); border-color: rgba(255, 253, 249, .4); background: rgba(255, 253, 249, .12); }
+.btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: 3px 3px 0 rgba(184, 67, 28, .2); }
+.btn.primary:hover { background: var(--accent-hover); }
+.btn.primary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgba(184, 67, 28, .2); }
+.btn.primary:disabled { opacity: .35; cursor: default; box-shadow: none; }
+.btn.quiet { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
+.btn.quiet kbd { color: var(--ink-2); border-color: var(--line-strong); background: var(--surface); }
+</style>
+</head>
+<body>
+<div class="doc">
+
+  <!-- ========== 01 未作答 ========== -->
+  <div class="cap"><span>01 / 未作答</span><span>答题页 · 静态稿 · 例题为占位文本</span></div>
+  <section class="sheet">
+    <header class="bar">
+      <button class="exit">结束</button><span class="sep"></span>
+      <span class="crumb"><b>言语理解</b> · 片段阅读</span>
+      <div class="right"><span class="timer">00:47</span><span class="count"><b>03</b> / 15</span></div>
+    </header>
+    <div class="ruler"><i style="width: 13.33%"></i></div>
+    <main class="content">
+      <div class="meta"><span>示例题 · 主旨概括 · 难度 中</span><span class="no">NO. 003</span></div>
+      <p class="stem">近年来，不少城市在河道两岸修建了连续的滨水步道，把原本被围墙、厂房隔断的岸线重新还给市民。步道贯通之后，沿线的老公园、旧码头被串成一条线，散步、跑步、骑行的人多了起来，岸边的小店也随之热闹起来。有学者指出，滨水空间的价值不只在于景观，更在于它把城市里散落的公共空间连接成网络，让市民的日常活动有了连续的载体。</p>
+      <p class="ask">这段文字意在强调：</p>
+      <ol class="options">
+        <li class="opt"><span class="key">A</span><span>滨水步道的景观设计应当体现城市特色</span></li>
+        <li class="opt"><span class="key">B</span><span>贯通滨水步道有助于连接城市公共空间</span></li>
+        <li class="opt"><span class="key">C</span><span>修建滨水步道能带动沿线商业发展</span></li>
+        <li class="opt"><span class="key">D</span><span>城市应当拆除围墙和厂房以拓展岸线</span></li>
+      </ol>
+    </main>
+    <footer class="actions">
+      <div class="hints"><span><kbd>A</kbd>–<kbd>D</kbd> 选择</span></div>
+      <button class="btn primary" disabled>确认答案</button>
+    </footer>
+  </section>
+
+  <!-- ========== 02 已选择，待确认 ========== -->
+  <div class="cap"><span>02 / 已选择 D，待确认</span><span>单题限时 01:30，剩 18 秒时计时变朱砂色</span></div>
+  <section class="sheet">
+    <header class="bar">
+      <button class="exit">结束</button><span class="sep"></span>
+      <span class="crumb"><b>言语理解</b> · 片段阅读</span>
+      <div class="right"><span class="timer late">01:12</span><span class="count"><b>03</b> / 15</span></div>
+    </header>
+    <div class="ruler"><i style="width: 13.33%"></i></div>
+    <main class="content">
+      <div class="meta"><span>示例题 · 主旨概括 · 难度 中</span><span class="no">NO. 003</span></div>
+      <p class="stem">近年来，不少城市在河道两岸修建了连续的滨水步道，把原本被围墙、厂房隔断的岸线重新还给市民。步道贯通之后，沿线的老公园、旧码头被串成一条线，散步、跑步、骑行的人多了起来，岸边的小店也随之热闹起来。有学者指出，滨水空间的价值不只在于景观，更在于它把城市里散落的公共空间连接成网络，让市民的日常活动有了连续的载体。</p>
+      <p class="ask">这段文字意在强调：</p>
+      <ol class="options">
+        <li class="opt"><span class="key">A</span><span>滨水步道的景观设计应当体现城市特色</span></li>
+        <li class="opt"><span class="key">B</span><span>贯通滨水步道有助于连接城市公共空间</span></li>
+        <li class="opt"><span class="key">C</span><span>修建滨水步道能带动沿线商业发展</span></li>
+        <li class="opt sel"><span class="key">D</span><span>城市应当拆除围墙和厂房以拓展岸线</span></li>
+      </ol>
+    </main>
+    <footer class="actions">
+      <div class="hints"><span><kbd>A</kbd>–<kbd>D</kbd> 改选</span><span><kbd>⏎</kbd> 确认</span></div>
+      <button class="btn primary">确认答案 <kbd>⏎</kbd></button>
+    </footer>
+  </section>
+
+  <!-- ========== 03 已提交，看解析 ========== -->
+  <div class="cap"><span>03 / 已提交（选错），看解析</span><span>AI 解析正文为占位示例</span></div>
+  <section class="sheet">
+    <header class="bar">
+      <button class="exit">结束</button><span class="sep"></span>
+      <span class="crumb"><b>言语理解</b> · 片段阅读</span>
+      <div class="right"><span class="timer">00:58</span><span class="count"><b>03</b> / 15</span></div>
+    </header>
+    <div class="ruler"><i style="width: 20%"></i></div>
+    <main class="content">
+      <div class="meta"><span>示例题 · 主旨概括 · 难度 中</span><span class="no">NO. 003</span></div>
+      <p class="stem">近年来，不少城市在河道两岸修建了连续的滨水步道，把原本被围墙、厂房隔断的岸线重新还给市民。步道贯通之后，沿线的老公园、旧码头被串成一条线，散步、跑步、骑行的人多了起来，岸边的小店也随之热闹起来。有学者指出，滨水空间的价值不只在于景观，更在于它把城市里散落的公共空间连接成网络，让市民的日常活动有了连续的载体。</p>
+      <p class="ask">这段文字意在强调：</p>
+      <ol class="options">
+        <li class="opt dim"><span class="key">A</span><span>滨水步道的景观设计应当体现城市特色</span></li>
+        <li class="opt ok"><span class="key">B</span><span>贯通滨水步道有助于连接城市公共空间</span><span class="note">正确答案</span></li>
+        <li class="opt dim"><span class="key">C</span><span>修建滨水步道能带动沿线商业发展</span></li>
+        <li class="opt bad"><span class="key">D</span><span>城市应当拆除围墙和厂房以拓展岸线</span><span class="note">你的选择</span></li>
+      </ol>
+
+      <div class="result"><span class="verdict">答错了</span><span class="detail">比本模块平均慢 6 秒</span></div>
+
+      <section class="exp">
+        <div class="label">解析</div>
+        <p>文段先叙述滨水步道贯通之后的现象，末句借学者观点点明其价值所在——“把城市里散落的公共空间连接成网络”，这是全文的落脚点，对应 B 项。</p>
+        <p>A 项“景观设计”“城市特色”文中没有提及，属于无中生有，排除。C 项“带动商业发展”只是贯通之后的现象之一，不是文段强调的重点，排除。D 项把背景里的“被围墙、厂房隔断”曲解为“应当拆除围墙和厂房”，排除。</p>
+        <p>故正确答案为 B。</p>
+      </section>
+
+      <section class="ai">
+        <div class="ai-head"><span class="label">AI 解析</span><span class="pill">GLM · 示例内容</span><span class="more">收起</span></div>
+        <div class="ai-body">
+          <p><b>考点</b>　主旨概括：先找落脚点，再看铺垫。</p>
+          <p><b>为什么选 B</b>　“有学者指出”引出的是作者认同的观点，“不只在于……更在于……”把重点落在后半句——把散落的公共空间<span class="hl">连接成网络</span>。B 项就是这句的同义替换。</p>
+          <p><b>你选的 D 错在哪</b>　“围墙、厂房”只出现在开头的背景陈述里，是用来交代岸线曾经被隔断，文段并没有主张去拆它们。你把背景当成了对策。</p>
+          <p><b>这类题的技巧</b>　“意在强调”先看观点句和评价句；开头交代背景的部分一般不是重点。</p>
+        </div>
+      </section>
+    </main>
+    <footer class="actions">
+      <div class="hints"><span><kbd>空格</kbd> 下一题</span><span><kbd>S</kbd> 收藏</span></div>
+      <button class="btn primary">下一题 <kbd>空格</kbd></button>
+    </footer>
+  </section>
+
+  <!-- ========== 04 已提交，AI 还没生成 ========== -->
+  <div class="cap"><span>04 / 答对，AI 解析尚未生成</span><span>虚线框整行可点</span></div>
+  <section class="sheet">
+    <header class="bar">
+      <button class="exit">结束</button><span class="sep"></span>
+      <span class="crumb"><b>数量关系</b> · 数学运算</span>
+      <div class="right"><span class="timer">01:34</span><span class="count"><b>04</b> / 15</span></div>
+    </header>
+    <div class="ruler"><i style="width: 26.67%"></i></div>
+    <main class="content">
+      <div class="meta"><span>示例题 · 数学运算 · 难度 中</span><span class="no">NO. 004</span></div>
+      <p class="stem">（占位题干）此处是一道数学运算题的题干，包含三行已知条件和一行提问，最长的一行大约排到正文栏的右边缘，用来检查行宽与行高是否合适。</p>
+      <ol class="options">
+        <li class="opt dim"><span class="key">A</span><span>占位选项一</span></li>
+        <li class="opt ok"><span class="key">B</span><span>占位选项二</span><span class="note">你的选择 · 正确</span></li>
+        <li class="opt dim"><span class="key">C</span><span>占位选项三</span></li>
+        <li class="opt dim"><span class="key">D</span><span>占位选项四</span></li>
+      </ol>
+      <div class="result"><span class="verdict ok">答对了</span><span class="detail">比本模块平均快 11 秒</span></div>
+      <section class="exp">
+        <div class="label">解析</div>
+        <p>（占位解析）这里放题库自带的解析，通常有两到四段。</p>
+      </section>
+      <section class="ai">
+        <button class="ai-row">让 AI 讲讲这道题<small>约需 5 秒</small></button>
+      </section>
+    </main>
+    <footer class="actions">
+      <div class="hints"><span><kbd>空格</kbd> 下一题</span><span><kbd>S</kbd> 收藏</span></div>
+      <button class="btn primary">下一题 <kbd>空格</kbd></button>
+    </footer>
+  </section>
+
+  <!-- ========== 05 深色变体 ========== -->
+  <div class="cap"><span>05 / 深色变体 · 已选择，待确认</span><span></span></div>
+  <section class="sheet" data-theme="dark">
+    <header class="bar">
+      <button class="exit">结束</button><span class="sep"></span>
+      <span class="crumb"><b>判断推理</b> · 图形推理</span>
+      <div class="right"><span class="timer">00:21</span><span class="count"><b>05</b> / 15</span></div>
+    </header>
+    <div class="ruler"><i style="width: 26.67%"></i></div>
+    <main class="content">
+      <div class="meta"><span>示例题 · 图形推理 · 难度 中</span><span class="no">NO. 005</span></div>
+      <p class="stem">（占位题干）从所给的四个选项中，选择最合适的一个填入问号处，使之呈现一定的规律性。</p>
+      <div class="figure">题干图形占位区域</div>
+      <ol class="options">
+        <li class="opt"><span class="key">A</span><span class="fig">□</span></li>
+        <li class="opt"><span class="key">B</span><span class="fig">△</span></li>
+        <li class="opt sel"><span class="key">C</span><span class="fig">○</span></li>
+        <li class="opt"><span class="key">D</span><span class="fig">◇</span></li>
+      </ol>
+    </main>
+    <footer class="actions">
+      <div class="hints"><span><kbd>A</kbd>–<kbd>D</kbd> 改选</span><span><kbd>⏎</kbd> 确认</span></div>
+      <button class="btn primary">确认答案 <kbd>⏎</kbd></button>
+    </footer>
+  </section>
+
+</div>
+<style>
+.verdict.ok { color: var(--ok); }
+.figure { margin-top: 20px; padding: 48px 16px; border: 1px dashed var(--line-strong); text-align: center; font-size: 13px; color: var(--ink-3); letter-spacing: .2em; }
+.fig { font-size: 26px; line-height: 1.2; }
+</style>
+</body>
+</html>

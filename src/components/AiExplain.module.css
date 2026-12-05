@@ -1,0 +1,231 @@
+/* AI 解析：和题库自带的内容区分开——入口、小标和步骤编号用制图蓝，其余和「解题思路」同一套版式 */
+.ai {
+  margin-top: 24px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.head,
+.trigger {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.title {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  white-space: nowrap;
+}
+
+/* ---------- 入口：点了才生成 ---------- */
+.trigger .mark,
+.trigger .title {
+  transition:
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.trigger:hover .mark {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.trigger:hover .title {
+  color: var(--accent);
+}
+
+.hint {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.go {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.trigger:hover .go {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.hintLink {
+  color: var(--ink-3);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.hintLink:hover {
+  color: var(--accent);
+}
+
+/* ---------- 生成中 ---------- */
+.status {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.cursor {
+  width: 7px;
+  height: 14px;
+  background: var(--blue);
+  animation: blink 1s steps(2, jump-none) infinite;
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* ---------- 生成之后 ---------- */
+.meta {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.redo {
+  padding: 4px 0 4px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.redo:hover {
+  color: var(--accent);
+}
+
+.body {
+  margin: 0;
+  padding: 0 0 8px 32px;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.entry dt {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.entry dd {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 15.5px;
+  line-height: 1.85;
+}
+
+.entry dd p {
+  white-space: pre-wrap;
+}
+
+/* 「考什么」是整段的提纲，用墨色 */
+.lead {
+  color: var(--ink);
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 8px;
+  white-space: pre-wrap;
+}
+
+.steps li + li {
+  margin-top: 6px;
+}
+
+.stepNo {
+  color: var(--blue-ink);
+  font-size: 13px;
+  line-height: 1.85;
+}
+
+/* ---------- 失败：原因和出路各占一行 ---------- */
+.errorBox {
+  margin: 0 0 8px 32px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.errorBox p {
+  color: var(--bad);
+}
+
+.errorActions {
+  margin-top: 6px;
+}
+
+.errorActions a,
+.errorActions button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.errorActions a:hover,
+.errorActions button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 980px) {
+  .body,
+  .errorActions {
+    padding-left: 0;
+    margin-left: 0;
+  }
+}

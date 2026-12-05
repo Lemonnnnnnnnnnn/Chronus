@@ -1,0 +1,171 @@
+.options {
+  margin: 28px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.opt {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  align-items: start;
+  gap: 16px;
+  width: 100%;
+  padding: 14px 16px 14px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 17px;
+  line-height: 1.65;
+  text-align: left;
+}
+
+.options > li:last-child > .opt {
+  border-bottom: 0;
+}
+
+.opt:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.opt:not(:disabled):hover {
+  background: var(--tint);
+}
+
+.key {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.body {
+  min-width: 0;
+}
+
+.note {
+  align-self: center;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+.sel {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.sel .key {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.ok {
+  background: var(--ok-soft);
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.ok .key {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #fcfbf8;
+}
+
+.ok .note {
+  color: var(--ok);
+}
+
+.bad {
+  background: var(--bad-soft);
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+
+.bad .key {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fcfbf8;
+}
+
+.bad .note {
+  color: var(--bad);
+}
+
+.dim,
+.dim .key {
+  color: var(--ink-3);
+}
+
+.dim .key {
+  border-color: var(--line);
+}
+
+/* ---------- 方块选择：选项只有字母时用 ---------- */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 64px);
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.tile {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.tile:disabled {
+  cursor: default;
+}
+
+.tile:not(:disabled):hover {
+  border-color: var(--ink-3);
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.tile.sel {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: var(--shadow-accent);
+  color: var(--on-accent);
+}
+
+.tile.ok {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #fcfbf8;
+}
+
+.tile.bad {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fcfbf8;
+}
+
+.tile.dim {
+  border-color: var(--line);
+  background: none;
+  color: var(--ink-3);
+}

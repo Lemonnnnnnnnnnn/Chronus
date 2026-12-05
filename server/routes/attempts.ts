@@ -1,0 +1,140 @@
+import type { Hono } from 'hono'
+import { z } from 'zod'
+import { row } from '../db'
+import { newId } from '../ids'
+import { revealQuestion } from '../reveal'
+import type { AttemptOutcome, AttemptResult, QType } from '../../shared/types'
+import type { ApiDeps } from './index'
+import { findQuestion } from './questions'
+import { getSession, toSession, type QuestionInSession } from '../sessionStore'
+
+const Submit = z.object({
+  sessionId: z.string().min(1),
+  qid: z.string().min(1),
+  chosen: z.string().regex(/^[A-H]*$/).nullable().optional(),
+  timeMs: z.number().int().min(0).max(24 * 3600 * 1000),
+  timedOut: z.boolean().optional(),
+})
+
+/** 把作答整理成规范形式：字母大写、去重、按字母序；没有选择就是 null */
+function normalizeChosen(chosen: string | null | undefined): string | null {
+  const letters = [...new Set((chosen ?? '').toUpperCase().match(/[A-H]/g) ?? [])].sort()
+  return letters.length ? letters.join('') : null
+}
+
+/** POST /api/attempts —— 提交一次作答。答案在服务端判定，提交之后才返回答案和解析。 */
+export function registerAttempts(api: Hono, deps: ApiDeps): void {
+  api.post('/attempts', async (c) => {
+    const parsed = Submit.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)
+    const body = parsed.data
+    const db = deps.db
+
+    const session = row<{ id: string; subject: string; total: number; status: string }>(
+      db,
+      'SELECT id, subject, total, status FROM sessions WHERE id = ? AND deleted = 0',
+      body.sessionId,
+    )
+    if (!session) return c.json({ error: 'session_not_found' }, 404)
+    if (session.status !== 'active') return c.json({ error: 'session_finished' }, 409)
+
+    const q = row<QuestionInSession>(
+      db,
+      'SELECT qid, seq, module, category, qtype, has_image FROM session_questions WHERE session_id = ? AND qid = ?',
+      body.sessionId,
+      body.qid,
+    )
+    if (!q) return c.json({ error: 'not_in_session' }, 400)
+    const dup = row<{ id: string }>(
+      db,
+      'SELECT id FROM attempts WHERE session_id = ? AND qid = ? AND deleted = 0',
+      body.sessionId,
+      body.qid,
+    )
+    if (dup) return c.json({ error: 'already_answered' }, 409)
+
+    const reveal = revealQuestion(deps.banks, body.qid)
+    if (!reveal) return c.json({ error: 'question_missing' }, 409)
+    const qtype = (q.qtype ?? findQuestion(deps, body.qid)?.qtype ?? 'single') as QType
+
+    const timedOut = body.timedOut ?? false
+    const chosen = normalizeChosen(body.chosen)
+    // 单选必须恰好选一个，多选至少选一个；没选就提交是请求错误。超时按没选处理。
+    const validChoice = chosen !== null && (qtype === 'multi' || chosen.length === 1)
+    if (!timedOut && !validChoice) return c.json({ error: 'no_choice' }, 400)
+    const result: AttemptResult = timedOut ? 'timeout' : chosen === reveal.answer ? 'correct' : 'wrong'
+    const effectiveChosen = timedOut ? null : chosen
+
+    // 本模块的历史平均用时（不含这一次；不足 3 条不给，免得「平均」没有意义）
+    const avg = q.module
+      ? row<{ ms: number | null; n: number }>(
+          db,
+          `SELECT AVG(time_ms) AS ms, COUNT(*) AS n FROM attempts
+            WHERE module = ? AND deleted = 0 AND timed_out = 0 AND time_ms > 0`,
+          q.module,
+        )
+      : null
+    const moduleAvgMs = avg && avg.n >= 3 ? Math.round(avg.ms ?? 0) : null
+
+    const now = Date.now()
+    db.prepare(
+      `INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, kind, qtype, chosen, answer,
+                             result, time_ms, timed_out, answered_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'choice', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      newId(),
+      body.sessionId,
+      body.qid,
+      q.seq,
+      session.subject,
+      q.module,
+      q.category,
+      qtype,
+      effectiveChosen,
+      reveal.answer,
+      result,
+      body.timeMs,
+      timedOut ? 1 : 0,
+      now,
+      now,
+    )
+
+    // 这组的题全部答完：会话结束
+    const answered =
+      row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM attempts WHERE session_id = ? AND deleted = 0', body.sessionId)
+        ?.n ?? 0
+    if (answered >= session.total) {
+      db.prepare("UPDATE sessions SET status = 'done', ended_at = ?, updated_at = ? WHERE id = ?").run(
+        now,
+        now,
+        body.sessionId,
+      )
+    }
+
+    deps.sync.notify()
+
+    const updated = getSession(db, body.sessionId)
+    if (!updated) throw new Error('session disappeared mid-request')
+
+    const outcome: AttemptOutcome = {
+      attempt: {
+        qid: body.qid,
+        seq: q.seq,
+        module: q.module ?? '',
+        category: q.category ?? '',
+        qtype,
+        chosen: effectiveChosen,
+        answer: reveal.answer,
+        result,
+        timeMs: body.timeMs,
+        timedOut,
+        answeredAt: now,
+      },
+      correct: result === 'correct',
+      ...reveal,
+      moduleAvgMs,
+      session: toSession(db, updated),
+    }
+    return c.json(outcome, 201)
+  })
+}
