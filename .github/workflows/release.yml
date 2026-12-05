@@ -1,7 +1,7 @@
 # 发布：推送 v 开头的标签（比如 v0.1.0）时，在 Windows 和 macOS 上各打一个安装包，
 # 一起传到代码仓库的 Release 里。应用里的自动更新就是从这个 Release 取安装包。
 #
-#   git tag v0.1.0 && git push origin v0.1.0
+#   git tag v0.2.0 && git push origin v0.2.0
 #
 # 两个平台都没有签名证书（个人自用，不进应用商店）：
 #   Windows 安装包没有签名，首次运行时系统会提示「Windows 已保护你的电脑」，选「更多信息 → 仍要运行」。
@@ -19,12 +19,32 @@ permissions:
   contents: write
 
 jobs:
+  # 两个构建任务会往同一个 Release 里传文件：先单独把它建好，免得两边同时建撞车
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --title "Chronus $version" --notes "$(cat <<'NOTES'
+          **下载**
+          - Windows：Chronus-Setup-<版本>.exe（无签名证书，首次运行选「更多信息 → 仍要运行」）
+          - macOS（Apple 芯片）：Chronus-<版本>-arm64.dmg（临时签名，首次打开在「系统设置 → 隐私与安全性」里放行）
+
+          装好后到「设置 → 同步」填入数据仓库的访问令牌，题库会自动下载。Windows 自动更新；macOS 只提示新版本、到本页手动下载。
+          NOTES
+          )"
+
   build:
     name: ${{ matrix.name }}
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
-      # 一个平台失败了，另一个平台照常发布，免得为了重试把好的那半也重打一遍
+      # 一个平台失败了，另一个平台照常上传，免得为了重试把好的那半也重打一遍
       fail-fast: false
       matrix:
         include:
@@ -51,7 +71,6 @@ jobs:
 
       - run: npm test
 
-      # 两个任务会往同一个 Release 里传文件：electron-builder 遇到「Release 已存在」会直接复用它
       - run: npx electron-builder ${{ matrix.args }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
