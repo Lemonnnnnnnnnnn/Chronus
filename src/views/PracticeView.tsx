@@ -59,7 +59,8 @@ function loadPanelLayout(id: string, fallback: Layout): Layout {
 
 /**
  * 答题页。一道题的生命周期：
- * 作答时提交后进入已提交状态，结束后回看已作答题目的解析。
+ * 作答时提交后自动到下一题；会话进行中回到已答的题直接进修改状态（回看多半是为了改答案）；
+ * 会话结束后回看已作答题目的解析。
  * seq 是地址里带的题号（#/practice/<id>/<题号>）：从这一题开始回看，翻页也走地址。
  * ctx 是从哪个列表进来的（?from=wrong|starred|history&…）：回看时「下一题」「回看」沿着这个列表走，
  * 走到头回列表，而不是原来那组题的下一题。
@@ -82,6 +83,10 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const [materialOpen, setMaterialOpen] = useState(true)
   // 答题暂停：计时冻结、内容盖住
   const [paused, setPaused] = useState(false)
+  // 修改已答题的选择：会话进行中回到已答题时进入，提交或取消后回到已提交状态
+  const [editing, setEditing] = useState(false)
+  const editingRef = useRef(false)
+  editingRef.current = editing
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 900px)').matches)
   useEffect(() => {
     const media = window.matchMedia('(min-width: 900px)')
@@ -109,6 +114,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   // 计时：shownAt 是当前题开始计时的时刻，暂停时为 0；accrued 是暂停前累计的用时
   const shownAt = useRef(0)
   const accrued = useRef(0)
+  // 切走再切回来，本题没提交的计时接着走：没定格的用时按 qid 收在这张表里，提交后清掉
+  const pendingTime = useRef(new Map<string, number>())
   const phaseRef = useRef<Phase>('loading')
   phaseRef.current = phase
   const detailRef = useRef<SessionDetail | null>(null)
@@ -219,6 +226,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     setError(null)
     setConfirmExit(false)
     setPaused(false)
+    setEditing(false)
 
     Promise.all([
       cached(questionCache, qid, () => api.get<QuestionPublic>(`/api/questions/${qid}`)),
@@ -226,7 +234,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     ]).then(
       ([q, r]) => {
         if (cancelled) return
-        accrued.current = 0
+        accrued.current = pendingTime.current.get(qid) ?? 0
         setQuestion(q)
         if (attempt && r) {
           setReveal({ ...r, answer: attempt.answer })
@@ -234,10 +242,12 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           shownAt.current = 0
           setPhase('revealed')
         } else if (!closed && attempt) {
+          // 会话进行中回到已答的题：直接进修改状态——回看多半是为了改答案，选项是当时的作答
           setSelection(attempt.chosen?.split('') ?? [])
           setFrozenMs(attempt.timeMs)
-          shownAt.current = 0
-          setPhase('submitted')
+          shownAt.current = Date.now()
+          setEditing(true)
+          setPhase('answering')
         } else if (closed) {
           // 结束的会话里没答的题：只看题面。答案不给——这道题以后还会再出到
           shownAt.current = 0
@@ -265,6 +275,11 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     }
     return () => {
       cancelled = true
+      // 切走时把这道题没定格的计时收起来，回到本题接着走
+      if (phaseRef.current === 'answering' && qid) {
+        pendingTime.current.set(qid, accrued.current + (shownAt.current ? Date.now() - shownAt.current : 0))
+        shownAt.current = 0
+      }
     }
   }, [qid, index, closed])
 
@@ -293,6 +308,12 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   // ---------- 提交 ----------
   const submit = async (opts: { timedOut?: boolean; selection?: string[] } = {}) => {
     if (!detail || !question || closed || finishing || phaseRef.current !== 'answering') return
+    if (editingRef.current) {
+      // 修改模式里撞上限时：退出修改、保留原来的作答，不把改到一半的选择交出去
+      if (opts.timedOut) cancelEdit()
+      else await submitModification(opts.selection)
+      return
+    }
     const timedOut = !!opts.timedOut
     const chosen = [...(opts.selection ?? selection)].sort().join('')
     if (!timedOut && !chosen) return
@@ -312,6 +333,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         timedOut,
       })
       resultCache.set(question.qid, outcome)
+      pendingTime.current.delete(question.qid)
       setSelection(outcome.attempt.chosen?.split('') ?? [])
       phaseRef.current = 'submitted'
       setPhase('submitted')
@@ -333,6 +355,43 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const submitRef = useRef(submit)
   submitRef.current = submit
 
+  // ---------- 修改已答题 ----------
+  // 取消修改：恢复成当时的作答，回到已提交状态；这次看到的计时收起来，下次回来接着走
+  const cancelEdit = (): void => {
+    if (!editingRef.current) return
+    const a = detailRef.current?.attempts[question?.qid ?? '']
+    if (question?.qid) {
+      pendingTime.current.set(question.qid, accrued.current + (shownAt.current ? Date.now() - shownAt.current : 0))
+    }
+    setSelection(a?.chosen?.split('') ?? [])
+    shownAt.current = 0
+    setEditing(false)
+    setPhase('submitted')
+  }
+
+  // 修改模式的提交：更新这条作答记录。对错服务端重算，用时保留第一次的
+  const submitModification = async (override?: string[]) => {
+    if (!detail || !question || closed || finishing) return
+    const chosen = [...(override ?? selection)].sort().join('')
+    if (!chosen) return
+    setError(null)
+    try {
+      const outcome = await api.put<AttemptOutcome>('/api/attempts', { sessionId: id, qid: question.qid, chosen })
+      // 缓存里的解析还是按旧答案生成的，清掉让回看时重新取
+      resultCache.delete(question.qid)
+      pendingTime.current.delete(question.qid)
+      setSelection(outcome.attempt.chosen?.split('') ?? [])
+      setFrozenMs(outcome.attempt.timeMs)
+      shownAt.current = 0
+      setEditing(false)
+      setDetail((d) => (d ? { ...d, attempts: { ...d.attempts, [question.qid]: outcome.attempt } } : d))
+      setPhase('submitted')
+    } catch (err) {
+      // 没改成功就留在修改状态，选择还挂着，可以直接再提交
+      setError(describeError(err))
+    }
+  }
+
   // 限时到了：按超时提交
   useEffect(() => {
     if (phase !== 'answering' || !detail) return
@@ -348,7 +407,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       return
     }
     setSelection([key])
-    if (prefs.answerMode === 'instant') void submit({ selection: [key] })
+    // 修改模式里不做即点即交：改答案要过一次明确的确认
+    if (!editingRef.current && prefs.answerMode === 'instant') void submit({ selection: [key] })
   }
 
   const goTo = (i: number) => {
@@ -434,6 +494,11 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     if (document.querySelector('[data-lightbox]:not(dialog), dialog[data-lightbox][open]')) return
     if (summary || finishing || phaseRef.current === 'submitting' || !detail || !question) return
     if (e.key === 'Escape') {
+      if (editingRef.current) {
+        e.preventDefault()
+        cancelEdit()
+        return
+      }
       if (seq !== undefined) navigate(`/practice/${id}`)
       else setConfirmExit(false)
       return
@@ -445,6 +510,19 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       return
     }
     if (phase === 'answering') {
+      // ←/→ 也切题，规则和回看时一样：往前随便走，往后只能去已经答过的题（答题卡同款规则）
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        if (libNav) goNeighbor('prev')
+        else if (index > 0) goTo(index - 1)
+        return
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        const after = detail.questions[index + 1]
+        if (after && (closed || detail.attempts[after.qid])) goTo(index + 1)
+        return
+      }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         const options = optionsRef.current?.querySelectorAll<HTMLButtonElement>('button[role]')
         if (!options?.length) return
@@ -813,8 +891,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
 
       <footer className={styles.actions}>
         <div className={styles.hints}>
-          {phase === 'answering' && !multi && instant ? (
-            <span>点击选项即提交 · ↑↓ 选择，回车确认</span>
+          {phase === 'answering' && !multi && instant && !editing ? (
+            <span>点击选项即提交 · ↑↓ 选择，回车确认 · ←→ 切题</span>
           ) : phase === 'answering' ? (
             <>
               <span>
@@ -822,7 +900,16 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
               </span>
               {needConfirm && (
                 <span>
-                  <kbd>⏎</kbd> 确认
+                  <kbd>⏎</kbd> {editing ? '保存修改' : '确认'}
+                </span>
+              )}
+              <span>
+                <kbd>←</kbd>
+                <kbd>→</kbd> 切题
+              </span>
+              {editing && (
+                <span>
+                  <kbd>Esc</kbd> 取消修改
                 </span>
               )}
             </>
@@ -840,6 +927,12 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
                 <kbd>←</kbd>
                 <kbd>→</kbd> 回看
               </span>
+              {phase === 'submitted' && !closed && (
+                <span>
+                  <kbd>←</kbd>
+                  <kbd>→</kbd> 继续切题，回到本题再改
+                </span>
+              )}
             </>
           ) : null}
         </div>
@@ -851,7 +944,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           )}
           {phase === 'answering' && needConfirm && (
             <button type="button" className={styles.btnPrimary} disabled={finishing || !selection.length} onClick={() => void submit()}>
-              确认答案 <kbd>⏎</kbd>
+              {editing ? '保存修改' : '确认答案'} <kbd>⏎</kbd>
             </button>
           )}
           {(phase === 'revealed' || phase === 'submitted' || phase === 'ended') && (

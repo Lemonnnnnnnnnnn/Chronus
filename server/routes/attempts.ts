@@ -18,6 +18,13 @@ const Submit = z.object({
   timedOut: z.boolean().optional(),
 })
 
+/** 修改一次作答的选择。只带新选择：用时保留第一次的，对错服务端重算 */
+const Modify = z.object({
+  sessionId: z.string().min(1),
+  qid: z.string().min(1),
+  chosen: z.string().regex(/^[A-H]*$/),
+})
+
 /** 作答记录的筛选。同一个参数写多次表示多选：?modules=判断推理&modules=资料分析 */
 const List = z.object({
   modules: z.array(z.string()).optional(),
@@ -48,6 +55,7 @@ function normalizeChosen(chosen: string | null | undefined): string | null {
 /**
  * GET  /api/attempts —— 作答记录，最近的在前。可以按模块、大类、解题时长、结果筛，分页取
  * POST /api/attempts —— 提交一次作答。答案在服务端判定，提交之后才返回答案和解析。
+ * PUT  /api/attempts —— 改一道已答题的选择：会话进行中才能改，对错重算，用时保留第一次的
  */
 export function registerAttempts(api: Hono, deps: ApiDeps): void {
   // 要放在 /attempts/:id 这类带参数的路由前面；本文件里没有，顺序无妨
@@ -201,5 +209,80 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       session: toSession(db, updated),
     }
     return c.json(outcome, 201)
+  })
+
+  // PUT /attempts —— 回看时改选择。一题一条作答记录，改就更新这一条：
+  // 对错按新选择重算，第一次的用时保留（练习统计看的是首答用时），超时标记清掉。
+  api.put('/attempts', async (c) => {
+    const parsed = Modify.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)
+    const body = parsed.data
+    const db = deps.db
+
+    const session = row<{ id: string; subject: string; total: number; status: string }>(
+      db,
+      'SELECT id, subject, total, status FROM sessions WHERE id = ? AND deleted = 0',
+      body.sessionId,
+    )
+    if (!session) return c.json({ error: 'session_not_found' }, 404)
+    if (session.status !== 'active') return c.json({ error: 'session_finished' }, 409)
+
+    const q = row<QuestionInSession>(
+      db,
+      'SELECT qid, seq, module, category, qtype, has_image FROM session_questions WHERE session_id = ? AND qid = ?',
+      body.sessionId,
+      body.qid,
+    )
+    if (!q) return c.json({ error: 'not_in_session' }, 400)
+
+    const prev = row<{ id: string; kind: string; time_ms: number }>(
+      db,
+      'SELECT id, kind, time_ms FROM attempts WHERE session_id = ? AND qid = ? AND deleted = 0',
+      body.sessionId,
+      body.qid,
+    )
+    // 没答过的题走 POST 去答；主观题的作答是打分不是选择，不给改
+    if (!prev) return c.json({ error: 'not_answered' }, 404)
+    if (prev.kind !== 'choice') return c.json({ error: 'not_choice' }, 400)
+
+    const reveal = revealQuestion(deps.banks, body.qid)
+    if (!reveal) return c.json({ error: 'question_missing' }, 409)
+    const qtype = (q.qtype ?? findQuestion(deps, body.qid)?.qtype ?? 'single') as QType
+
+    const chosen = normalizeChosen(body.chosen)
+    const validChoice = chosen !== null && (qtype === 'multi' || chosen.length === 1)
+    if (!validChoice) return c.json({ error: 'no_choice' }, 400)
+    const result: AttemptResult = chosen === reveal.answer ? 'correct' : 'wrong'
+
+    const now = Date.now()
+    db.prepare(
+      'UPDATE attempts SET chosen = ?, answer = ?, result = ?, timed_out = 0, answered_at = ?, updated_at = ? WHERE id = ?',
+    ).run(chosen, reveal.answer, result, now, now, prev.id)
+
+    deps.sync.notify()
+
+    const updated = getSession(db, body.sessionId)
+    if (!updated) throw new Error('session disappeared mid-request')
+
+    const outcome: AttemptOutcome = {
+      attempt: {
+        qid: body.qid,
+        seq: q.seq,
+        module: q.module ?? '',
+        category: q.category ?? '',
+        qtype,
+        chosen,
+        answer: reveal.answer,
+        result,
+        timeMs: prev.time_ms,
+        timedOut: false,
+        answeredAt: now,
+      },
+      correct: result === 'correct',
+      ...reveal,
+      moduleAvgMs: null,
+      session: toSession(db, updated),
+    }
+    return c.json(outcome)
   })
 }
