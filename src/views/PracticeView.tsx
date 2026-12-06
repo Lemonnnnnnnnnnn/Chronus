@@ -190,6 +190,9 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const spentOthers = detail
     ? Object.values(detail.attempts).reduce((s, a) => s + (a.qid === qid ? 0 : a.timeMs), 0)
     : 0
+  const attempt = question && detail ? detail.attempts[question.qid] : undefined
+  // 修改态的表从首答用时继续走：这一题花掉的总时间 = 首答 + 这次回来翻看/修改的时间
+  const editingMs = editing && attempt ? attempt.timeMs : 0
 
   // ---------- 载入会话 ----------
   useEffect(() => {
@@ -396,8 +399,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   useEffect(() => {
     if (phase !== 'answering' || !detail) return
     if (limit?.kind === 'per_question' && limitMs && elapsedMs >= limitMs) void submitRef.current({ timedOut: true })
-    if (limit?.kind === 'session' && limitMs && spentOthers + elapsedMs >= limitMs) void submitRef.current({ timedOut: true })
-  }, [phase, elapsedMs, limit, limitMs, spentOthers, detail])
+    if (limit?.kind === 'session' && limitMs && spentOthers + editingMs + elapsedMs >= limitMs) void submitRef.current({ timedOut: true })
+  }, [phase, elapsedMs, limit, limitMs, spentOthers, editingMs, detail])
 
   // ---------- 选择、翻页、结束 ----------
   const select = (key: string) => {
@@ -649,11 +652,11 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       : { question: 62, analysis: 38 }
 
   // 计时器：不限时和单题限时显示本题用时；整组限时显示整组剩余。没作答的题没有用时可显示
-  let clockMs = elapsedMs
+  let clockMs = elapsedMs + editingMs
   let late = false
   if (limit?.kind === 'per_question' && limitMs) late = elapsedMs >= limitMs * 0.8
   if (limit?.kind === 'session' && limitMs) {
-    clockMs = Math.max(0, limitMs - (spentOthers + elapsedMs))
+    clockMs = Math.max(0, limitMs - (spentOthers + editingMs + elapsedMs))
     late = clockMs <= limitMs * 0.2
   }
 
@@ -661,7 +664,6 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const multi = question?.qtype === 'multi'
   const instant = prefs.answerMode === 'instant'
   const needConfirm = phase === 'answering' && (multi || !instant || selection.length > 0)
-  const attempt = question ? detail.attempts[question.qid] : undefined
   const verdict =
     attempt?.result === 'correct' ? '答对了' : attempt?.result === 'timeout' ? '超时未作答' : attempt ? '答错了' : ''
   const doubt = reveal?.doubt?.replace(/^\[!warning\]\s*/i, '').trim()
@@ -822,8 +824,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
             <p className="label">已暂停</p>
             <p className={`${styles.pauseTime} num`}>
               {limit?.kind === 'session' && limitMs
-                ? `剩余 ${formatClock(Math.max(0, limitMs - (spentOthers + elapsedMs)))}`
-                : `已用时 ${formatClock(elapsedMs)}`}
+                ? `剩余 ${formatClock(Math.max(0, limitMs - (spentOthers + editingMs + elapsedMs)))}`
+                : `已用时 ${formatClock(elapsedMs + editingMs)}`}
             </p>
             <button type="button" className="btn btn--primary btn--lg" onClick={resume}>
               继续作答
