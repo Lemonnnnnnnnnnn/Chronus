@@ -4,15 +4,19 @@ import type { SessionMode } from '../shared/types'
  * 组卷：从题库里抽出一组有顺序的题目 id。
  *
  * 规则：
- *   - 资料分析这类带材料的题按「材料」成组，同组连着出现、保持原顺序；组不拆开
+ *   - 默认练习池是固定的：没做过的题，加上收藏和错题本里的题（做对过也会再出，这是重做的本意）。
+ *     做过又两边都不在的题不再出；标了「不再练习」的题怎么都不出。
+ *   - source = 'wrong' / 'starred' 时只出对应集合里的题（错题本、收藏页里按模块、大类重做）
+ *   - 资料分析这类带材料的题按「材料」成组，同组连着出现、保持原顺序；组不拆开——
+ *     一组里只要有一道题在练习池里，整组都出
  *   - 先决定出几个材料组，再用单题把题量补准。材料组按题量占比分位置，
  *     混合模式下长期看各模块比例稳定；范围里几乎全是材料组时直接凑整数组
- *   - 优先出没做过的题，只有没做过的实在凑不够时才用做过的
+ *   - 没做过的先装；装不满才用收藏/错题里做过的
  */
 export interface PickParams extends ScopeParams {
-  mode: SessionMode
+  /** 只出某个集合里的题；不填是默认的练习池 */
+  source?: 'book' | 'wrong' | 'starred'
   count: number
-  preferUnseen: boolean
 }
 
 /** 选题范围：模块、大类直接取题目上的字段 */
@@ -21,6 +25,23 @@ export interface ScopeParams {
   categories?: string[]
   years?: number[]
   regions?: string[]
+}
+
+/**
+ * 每道题的练习状态，从作答记录和收藏里读出来（见 server/book.ts 的 questionStatus）。
+ * 题库和记录库是两个文件，没法联表，所以由调用方读好了传进来。
+ */
+export interface QuestionStatus {
+  /** 做过的题 */
+  seen: Set<string>
+  /** 错题本里的题：做错过、没移出 */
+  wrong: Set<string>
+  /** 手动收藏的题 */
+  starred: Set<string>
+  /** 收藏 ∪ 错题本，默认练习池用的并集 */
+  book: Set<string>
+  /** 标了「不再练习」的题 */
+  retired: Set<string>
 }
 
 export interface PickSource {
@@ -34,7 +55,10 @@ interface Candidate {
 
 export interface Unit {
   qids: string[]
-  seen: boolean
+  /** 组里有没做过的题 */
+  fresh: boolean
+  /** 组里有习题本里的题 */
+  review: boolean
 }
 
 /** 同一份材料至少有几道题才算「一组」；零散带材料的题按单题处理 */
@@ -141,26 +165,64 @@ export function countCandidates(src: PickSource, p: ScopeParams): number {
   return src.query<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE ${sql}`, ...args)[0]?.n ?? 0
 }
 
-export function pickQuestions(src: PickSource, seen: Set<string>, params: PickParams): string[] {
-  const { sql, args } = scopeWhere(params)
-  const candidates = src.query<Candidate>(
-    `SELECT qid, material_id AS materialId FROM questions WHERE ${sql}`,
-    ...args,
+/** 模拟卷：一套真题按卷面题号顺序出，排除停练和不可作的题。真题练习整卷都出，不管做没做过 */
+export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<string>): string[] {
+  const exclude = retired.size ? ` AND p.qid NOT IN (${[...retired].map(() => '?').join(',')})` : ''
+  const picked = src.query<{ qid: string; seq: number }>(
+    `SELECT p.qid, MIN(p.seq) AS seq
+       FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0
+      WHERE p.paper = ?${exclude}
+      GROUP BY p.qid ORDER BY seq`,
+    paper,
+    ...retired,
   )
+  return picked.map((r) => r.qid)
+}
+
+/**
+ * 练习池里的题按材料归成的单元，由先出到后出排成几层：
+ *   默认练习池：[没做过的]，[做过的、但还在习题本里的]
+ *   source = 'book'：[习题本里的全部]
+ */
+function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[][] {
+  const { sql, args } = scopeWhere(p)
+  const all = src.query<Candidate>(`SELECT qid, material_id AS materialId FROM questions WHERE ${sql}`, ...args)
+  const inPool = (qid: string): boolean => {
+    if (status.retired.has(qid)) return false
+    if (p.source === 'wrong') return status.wrong.has(qid)
+    if (p.source === 'starred') return status.starred.has(qid)
+    if (p.source === 'book') return status.book.has(qid)
+    // 默认练习池：没做过的题 + 收藏和错题本里的题。做没做过的分层在下面决定
+    return true
+  }
 
   // 按材料归成单元
   const byMaterial = new Map<string, string[]>()
-  for (const c of candidates) byMaterial.set(c.materialId ?? '', [...(byMaterial.get(c.materialId ?? '') ?? []), c.qid])
+  for (const c of all) {
+    if (!inPool(c.qid)) continue
+    const key = c.materialId ?? ''
+    const list = byMaterial.get(key)
+    if (list) list.push(c.qid)
+    else byMaterial.set(key, [c.qid])
+  }
+  const unit = (qids: string[]): Unit => ({
+    qids,
+    // 一组里有一道没做过（或者还在习题本里），这一组就还在练习池里
+    fresh: qids.some((q) => !status.seen.has(q)),
+    review: qids.some((q) => status.book.has(q)),
+  })
   const units: Unit[] = []
   for (const [materialId, qids] of byMaterial) {
-    if (materialId && qids.length >= MIN_GROUP) units.push({ qids, seen: qids.some((q) => seen.has(q)) })
-    else for (const qid of qids) units.push({ qids: [qid], seen: seen.has(qid) })
+    if (materialId && qids.length >= MIN_GROUP) units.push(unit(qids))
+    else for (const qid of qids) units.push(unit([qid]))
   }
 
-  // 没做过的先装；装不满才用做过的
-  const tiers = params.preferUnseen
-    ? [shuffle(units.filter((u) => !u.seen)), shuffle(units.filter((u) => u.seen))]
-    : [shuffle(units)]
+  if (p.source) return [units]
+  return [units.filter((u) => u.fresh), units.filter((u) => !u.fresh && u.review)]
+}
+
+export function pickQuestions(src: PickSource, status: QuestionStatus, params: PickParams): string[] {
+  const tiers = poolUnits(src, status, params).map(shuffle)
 
   const accepted: Unit[] = []
   let used = 0
@@ -196,4 +258,14 @@ export function pickQuestions(src: PickSource, seen: Set<string>, params: PickPa
     return byId(a, b)
   }
   return ordered.flatMap((u) => (u.qids.length === 1 ? u.qids : [...u.qids].sort(byPaperOrder)))
+}
+
+/** 这个范围里练习池有多大：没做过的几题、收藏/错题里做过的几题 */
+export function poolSize(
+  src: PickSource,
+  status: QuestionStatus,
+  p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' },
+): { fresh: number; review: number } {
+  const [fresh = [], review = []] = poolUnits(src, status, p)
+  return { fresh: sizeOf(fresh), review: sizeOf(review) }
 }

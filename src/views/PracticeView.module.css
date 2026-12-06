@@ -18,7 +18,8 @@
   align-items: center;
   gap: 20px;
   height: 56px;
-  padding: 0 56px;
+  margin: 0 -16px;
+  padding: 0 32px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
@@ -99,11 +100,13 @@
   position: sticky;
   top: 56px;
   z-index: 10;
+  margin: 0 -16px;
   background: var(--surface);
 }
 
 .error {
-  padding: 10px 56px;
+  margin: 0 -16px;
+  padding: 10px 32px;
   border-bottom: 1px solid var(--bad);
   background: var(--bad-soft);
   color: var(--bad);
@@ -113,28 +116,202 @@
 /* ---------- 正文 ---------- */
 .content {
   flex: 1;
-  width: var(--content-w);
-  max-width: 100%;
+  width: 100%;
+  max-width: 712px;
   margin: 0 auto;
-  padding: 32px 0 40px;
+  padding: 24px 16px 40px;
 }
 
-/* 带材料的题：左材料、右题目 */
+/* 带材料的题：材料卡、题目卡，中间一道网格缝 */
 .split {
   flex: 1;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(340px, 460px) minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
+  padding: 24px 16px 40px;
+}
+
+.panelShell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 16px 16px 24px;
+}
+
+.panels {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: calc(100vh - 180px);
+  max-height: calc(100vh - 180px);
+}
+
+.panels > [data-panel] {
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.reviewPanels {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
+}
+
+.reviewPanels > [data-panel] {
+  padding: 0;
+}
+
+.reviewMaterial,
+.reviewQuestion,
+.reviewAnalysis {
+  height: 100%;
+  min-height: 0;
+  padding: 20px 24px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.reviewMaterial {
+  position: static;
+  max-height: 100%;
+}
+
+.reviewMaterial .materialHead,
+.reviewMaterial .materialBody {
+  padding: 0;
+}
+
+.reviewMaterial .materialHead {
+  position: static;
+}
+
+.reviewPanels .reviewHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 38px;
+  padding: 0 0 12px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reviewQuestion {
+  overflow: auto;
+}
+
+.reviewPanels .reviewAnalysis .reviewHeader {
+  border-top: 0;
+}
+
+.reviewAnalysis .exp {
+  margin-top: 0;
+}
+
+.panels .material,
+.panels .analysisCol {
+  position: static;
+  top: auto;
+  height: 100%;
+  max-height: 100%;
+}
+
+.stackedPanels {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 712px;
+  margin: 0 auto;
+}
+
+.resizeHandle {
+  position: relative;
+  width: 12px;
+  min-width: 12px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizeHandle::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  background: var(--line-strong);
+  content: "";
+  transition: background-color 0.12s ease;
+}
+
+.resizeHandle:hover::after,
+.resizeHandle:focus-visible::after,
+.resizeHandle[data-separator="active"]::after {
+  background: var(--accent);
+}
+
+/* 出答案后：材料 | 题目 | 解析 三区（无材料则题目 | 解析 两区）。解析立在自己的卡里 */
+.tri {
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(340px, 1fr);
+  max-width: none;
+}
+
+.duo {
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 460px);
+}
+
+.analysisCol {
+  position: sticky;
+  top: 74px;
+  max-height: calc(100vh - 74px - 88px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px 24px;
+  scrollbar-width: thin;
+}
+
+.analysisCol > :first-child {
+  margin-top: 0;
+}
+
+.analysisCol .result {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 2K 及以上：解析列放宽，别让大片纸空着 */
+@media (min-width: 1680px) {
+  .tri {
+    max-width: 1760px;
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(400px, 520px);
+  }
+
+  .duo {
+    max-width: 1560px;
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 520px);
+  }
 }
 
 .material {
   position: sticky;
   top: 74px;
-  max-height: calc(100vh - 74px - 72px);
+  max-height: calc(100vh - 74px - 88px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--tint) 55%, var(--surface));
   scrollbar-width: thin;
 }
 
@@ -142,7 +319,7 @@
   position: sticky;
   top: 0;
   padding: 16px 32px 0;
-  background: inherit;
+  background: var(--surface);
 }
 
 .materialBody {
@@ -157,14 +334,17 @@
 
 .split .question {
   width: auto;
-  max-width: 760px;
+  max-width: none;
   margin: 0;
-  padding: 32px 56px 40px;
+  padding: 24px 32px 32px;
 }
 
 .question {
   display: flex;
   flex-direction: column;
+  /* 题目栏自己的宽度决定右上角的开关要不要带字（见 BookMark 的容器查询） */
+  container-type: inline-size;
+  padding: 24px 32px 32px;
 }
 
 .meta {
@@ -183,6 +363,14 @@
   color: var(--blue-ink);
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+/* 题号左边的收录、不再练习开关 */
+.metaRight {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 10px;
+  align-items: center;
 }
 
 .stem {
@@ -276,7 +464,8 @@
   gap: 16px;
   align-items: center;
   min-height: 72px;
-  padding: 0 40px 0 56px;
+  margin: 0 -16px;
+  padding: 0 32px;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -480,18 +669,93 @@
   text-align: right;
 }
 
+.pauseBtn {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.pauseBtn:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+/* 暂停遮罩：盖住题目防偷看，纸色实底 */
+.pauseOverlay {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--paper);
+}
+
+.pauseCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  text-align: center;
+}
+
+.pauseTime {
+  color: var(--ink);
+  font-size: 44px;
+  font-weight: 500;
+}
+
+.pauseHint {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
 @media (max-width: 980px) {
   .split {
     grid-template-columns: minmax(280px, 40%) minmax(0, 1fr);
   }
 
   .split .question {
-    padding: 28px 32px 36px;
+    padding: 24px 24px 28px;
   }
 
   .bar,
   .actions {
     padding-right: 32px;
     padding-left: 32px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .tri,
+  .duo {
+    display: flex;
+    flex-direction: column;
+    max-width: 712px;
+  }
+
+  .analysisCol {
+    position: static;
+    max-height: none;
+  }
+
+  .panelShell {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .panels {
+    height: auto;
+    max-height: none;
+    min-height: 60vh;
+  }
+
+  .panels > [data-panel] {
+    padding: 0 3px;
   }
 }

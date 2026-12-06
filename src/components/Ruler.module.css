@@ -27,6 +27,7 @@
 }
 
 /* 可点的格子（已答或当前）给一个 hover 提示 */
+.tick.submitted,
 .tick.correct,
 .tick.wrong,
 .tick.timeout,
@@ -34,6 +35,7 @@
   cursor: pointer;
 }
 
+.tick.submitted:hover,
 .tick.correct:hover,
 .tick.wrong:hover,
 .tick.timeout:hover,
@@ -67,6 +69,7 @@
   box-shadow: inset 0 -4px 0 var(--bad);
 }
 
+.tick.submitted,
 .tick.timeout {
   box-shadow: inset 0 -4px 0 var(--line-strong);
 }

@@ -78,7 +78,6 @@ function outcome(input: ExplainInput): string {
 
 export const XINGCE_EXPLAIN: AiTask<ExplainInput, XingceExplanation> = {
   name: 'xingce:explain',
-  model: 'glm-5.3-flash',
   reasoningEffort: 'high',
   version: 1,
   // 思考过程也算在输出长度里，留宽一点，免得正文还没写完就被截断

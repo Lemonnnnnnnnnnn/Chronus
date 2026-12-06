@@ -1,34 +1,42 @@
 .body {
   flex: 1;
-  padding: 40px var(--pad-x) 80px;
-}
-
-.body > :global(.label) {
-  display: block;
-  margin-bottom: 14px;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 0;
 }
 
 .rows {
-  border-bottom: 1px solid var(--line);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 /* 左边一列小标题，右边内容；中间一道竖发丝线 */
 .row {
   display: grid;
   grid-template-columns: 112px 1fr;
-  padding: 22px 0;
-  border-top: 1px solid var(--line);
-}
-
-.rows .row:first-child {
-  border-top: 1px solid var(--line-strong);
+  padding: 18px 24px 20px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
 }
 
 .rowTitle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   color: var(--ink);
   font-size: 15px;
   font-weight: 600;
   line-height: 1.6;
+}
+
+.rowTitle svg {
+  color: var(--ink-3);
 }
 
 .rowBody {
@@ -50,15 +58,73 @@
   align-self: flex-start;
 }
 
-.keyForm {
+/* AI 配置：接口地址、模型、密钥各占一行；密钥和操作按钮同行 */
+.aiForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field > span {
+  color: var(--ink-3);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.field .input {
+  width: 100%;
+  max-width: 560px;
+}
+
+.presets {
+  display: flex;
+  gap: 12px;
+}
+
+.presets button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font-size: 12px;
+}
+
+.presets button:hover {
+  color: var(--accent);
+}
+
+.keyActions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 
-.input {
+.keyActions .input {
   flex: 1 1 240px;
+  max-width: none;
+}
+
+/* 模型下拉：和输入框同一个框 */
+.select {
+  flex: 1 1 240px;
+  height: 40px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.input {
   height: 40px;
   min-width: 0;
   padding: 0 12px;

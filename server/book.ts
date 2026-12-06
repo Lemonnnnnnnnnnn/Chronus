@@ -1,0 +1,248 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { row, rows } from './db'
+import { attemptsById } from './history'
+import { durationOf } from '../shared/duration'
+import type { QuestionStatus } from './selection'
+import type { AttemptNeighbors, BookMark, BookQuestion } from '../shared/types'
+
+/**
+ * 收藏和错题本。错题本自动收：最近一次做错就会在（答对不移出）；「移出」只是现在不列出，
+ * 移出之后哪次又做错了（作答时间晚于移出），题就自动回到错题本。
+ * 收藏只来自手动打星，和错题本互不相干，一道题可以同时在两边。
+ * 「不再练习」是独立的标记：怎么组卷都不出，但题还在列表里，随时恢复。
+ * 标记存在 favorites 表里，随做题记录同步；state 列是旧版语义，写给旧设备看，新代码只写不读。
+ */
+
+interface MarkRow {
+  qid: string
+  state: string
+  retired: number
+  starred: number
+  wrong_off: number
+  wrong_off_at: number
+}
+
+/** 最近一次做错的时间（毫秒）；没做错过是 0 */
+const lastWrongAt = (db: DatabaseSync, qid: string): number =>
+  row<{ at: number | null }>(
+    db,
+    "SELECT MAX(COALESCE(answered_at, updated_at)) AS at FROM attempts WHERE qid = ? AND deleted = 0 AND result = 'wrong'",
+    qid,
+  )?.at ?? 0
+
+/** 错题本成员：最近一次做错晚于移出的时间。没移出过（wrong_off_at = 0）的做错过就在 */
+const inWrongBookOf = (m: MarkRow | null, wrongAt: number): boolean => wrongAt > (m?.wrong_off_at ?? 0)
+
+/** 每道题的练习状态，组卷时用：做没做过、在错题本/收藏里、是不是不再练习 */
+export function questionStatus(db: DatabaseSync): QuestionStatus {
+  const seen = new Set<string>()
+  const wrong = new Set<string>()
+  const wrongAt = new Map<string, number>()
+  for (const r of rows<{ qid: string; wrong: number; wrong_at: number }>(
+    db,
+    `SELECT qid, MAX(result = 'wrong') AS wrong,
+            MAX(CASE WHEN result = 'wrong' THEN COALESCE(answered_at, updated_at) ELSE 0 END) AS wrong_at
+       FROM attempts WHERE deleted = 0 GROUP BY qid`,
+  )) {
+    seen.add(r.qid)
+    if (r.wrong) {
+      wrong.add(r.qid)
+      wrongAt.set(r.qid, r.wrong_at)
+    }
+  }
+  const starred = new Set<string>()
+  const retired = new Set<string>()
+  const marks = rows<MarkRow>(db, 'SELECT qid, state, retired, starred, wrong_off, wrong_off_at FROM favorites WHERE deleted = 0')
+  for (const m of marks) {
+    if (m.starred) starred.add(m.qid)
+    // 移出之后又做错过：自动回到错题本
+    if (m.wrong_off_at && (wrongAt.get(m.qid) ?? 0) <= m.wrong_off_at) wrong.delete(m.qid)
+    if (m.retired) retired.add(m.qid)
+  }
+  const book = new Set([...wrong, ...starred])
+  return { seen, wrong, starred, book, retired }
+}
+
+export function getBookMark(db: DatabaseSync, qid: string): BookMark {
+  const m = row<MarkRow>(
+    db,
+    'SELECT qid, state, retired, starred, wrong_off, wrong_off_at FROM favorites WHERE qid = ? AND deleted = 0',
+    qid,
+  )
+  return {
+    qid,
+    starred: !!m?.starred,
+    inWrongBook: inWrongBookOf(m, lastWrongAt(db, qid)),
+    retired: !!m?.retired,
+  }
+}
+
+/**
+ * 改一道题的标记：收藏 / 取消收藏，移出错题本 / 找回来，标 / 取消「不再练习」。没传的字段不动。
+ * 移出记的是时间点（wrong_off_at）：之后哪次又做错了，这道题自动回错题本，不用再管。
+ * 取消收藏后什么都不剩的行删掉（留删除记录，同步用）。
+ */
+export function setBookMark(
+  db: DatabaseSync,
+  qid: string,
+  subject: string,
+  patch: { starred?: boolean; inWrongBook?: boolean; retired?: boolean },
+  /** 移出错题本的时刻；测试里注入，好构造「移出之后又做错」的先后 */
+  now: number = Date.now(),
+): BookMark {
+  const m = row<MarkRow>(
+    db,
+    'SELECT qid, state, retired, starred, wrong_off, wrong_off_at FROM favorites WHERE qid = ? AND deleted = 0',
+    qid,
+  )
+  const wrongAt = lastWrongAt(db, qid)
+  const starred = patch.starred ?? !!m?.starred
+  // 没动移出这回事时，沿用已有的移出记录；动了才改，并把移出时刻记成现在
+  const wrongOff = patch.inWrongBook === undefined ? !!m?.wrong_off : !patch.inWrongBook
+  const wrongOffAt = wrongOff ? (patch.inWrongBook === undefined ? (m?.wrong_off_at ?? 0) || now : now) : 0
+  const retired = patch.retired ?? !!m?.retired
+  const at = now
+
+  if (starred || wrongOffAt || retired) {
+    // state 按旧语义推导，给还在跑旧版本的设备看：on = 在（错题本或收藏）里
+    const inBook = starred || (wrongAt > wrongOffAt)
+    db.prepare(
+      `INSERT INTO favorites (qid, subject, created_at, updated_at, state, retired, starred, wrong_off, wrong_off_at, deleted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(qid) DO UPDATE
+          SET updated_at = excluded.updated_at, state = excluded.state, retired = excluded.retired,
+              starred = excluded.starred, wrong_off = excluded.wrong_off, wrong_off_at = excluded.wrong_off_at, deleted = 0`,
+    ).run(qid, subject, at, at, inBook ? 'on' : 'off', retired ? 1 : 0, starred ? 1 : 0, wrongOff ? 1 : 0, wrongOffAt)
+  } else if (m) {
+    // 收藏、移出、停练都没有，也没做错过：没有要记的东西了
+    db.prepare('UPDATE favorites SET deleted = 1, updated_at = ? WHERE qid = ?').run(at, qid)
+  }
+  const saved: MarkRow = {
+    qid,
+    state: '',
+    retired: retired ? 1 : 0,
+    starred: starred ? 1 : 0,
+    wrong_off: wrongOff ? 1 : 0,
+    wrong_off_at: wrongOffAt,
+  }
+  return { qid, starred, inWrongBook: inWrongBookOf(saved, wrongAt), retired }
+}
+
+interface AggRow {
+  qid: string
+  attempts: number
+  correct: number
+  wrongs: number
+  /** 最近一次做错的时间；移出错题本之后又做错的，靠它回到错题本 */
+  wrong_at: number
+  /** 有效用时（不含超时）的合计和条数 */
+  ms: number
+  timed: number
+  last_id: string | null
+}
+
+/** 每道题的作答汇总，带上最近一次作答的记录 id */
+const AGGREGATE = `
+  WITH ranked AS (
+    SELECT id, qid, result, time_ms, timed_out, COALESCE(answered_at, updated_at) AS at,
+           ROW_NUMBER() OVER (PARTITION BY qid ORDER BY COALESCE(answered_at, updated_at) DESC, id DESC) AS rank
+    FROM attempts WHERE deleted = 0
+  )
+  SELECT qid, COUNT(*) AS attempts, SUM(result = 'correct') AS correct, SUM(result = 'wrong') AS wrongs,
+         MAX(CASE WHEN result = 'wrong' THEN at ELSE 0 END) AS wrong_at,
+         SUM(CASE WHEN timed_out = 0 AND time_ms > 0 THEN time_ms ELSE 0 END) AS ms,
+         SUM(timed_out = 0 AND time_ms > 0) AS timed,
+         MAX(CASE WHEN rank = 1 THEN id END) AS last_id
+  FROM ranked GROUP BY qid`
+
+/**
+ * 所有带标记的题：错题本里的、收藏的、停练的。页面按标记各取所需：
+ *   错题本 = inWrongBook；收藏 = starred；已停练 = retired（不属于任何一边的也能找回来）。
+ * meta 是到题库里查模块和大类用的——没答过的题，作答记录里没有它的模块和大类。
+ */
+export function listBook(
+  db: DatabaseSync,
+  meta: (qids: string[]) => Map<string, { module: string; category: string }>,
+): BookQuestion[] {
+  const marks = new Map(
+    rows<MarkRow>(
+      db,
+      'SELECT qid, state, retired, starred, wrong_off, wrong_off_at FROM favorites WHERE deleted = 0',
+    ).map((m) => [m.qid, m]),
+  )
+  const out: BookQuestion[] = []
+  const lastIds = new Map<string, string>()
+
+  for (const a of rows<AggRow>(db, AGGREGATE)) {
+    const m = marks.get(a.qid) ?? null
+    const starred = !!m?.starred
+    const inWrongBook = inWrongBookOf(m, a.wrong_at)
+    const retired = !!m?.retired
+    if (!starred && !inWrongBook && !retired) continue
+    out.push({
+      qid: a.qid,
+      module: '',
+      category: '',
+      starred,
+      inWrongBook,
+      retired,
+      attempts: a.attempts,
+      correct: a.correct,
+      wrongs: a.wrongs,
+      // 超时的题用时就是限时本身，不代表做题快慢，不进用时统计
+      timeMs: a.ms,
+      timed: a.timed,
+      last: null,
+    })
+    if (a.last_id) lastIds.set(a.qid, a.last_id)
+  }
+
+  // 收藏了但一次都没答过的题：答之前就点了收藏，或者别的设备答了、记录还没同步过来
+  const answered = new Set(lastIds.keys())
+  for (const [qid, m] of marks) {
+    if (answered.has(qid)) continue
+    const starred = !!m.starred
+    const retired = !!m.retired
+    if (!starred && !retired) continue
+    out.push({ qid, module: '', category: '', starred, inWrongBook: false, retired, attempts: 0, correct: 0, wrongs: 0, timeMs: 0, timed: 0, last: null })
+  }
+
+  const last = attemptsById(db, [...lastIds.values()])
+  // 作答记录里没带模块、大类（很早的记录），或者这道题根本没答过：到题库里查
+  const missing = out.filter((q) => {
+    q.last = last.get(lastIds.get(q.qid) ?? '') ?? null
+    return !q.last?.module
+  })
+  const fromBank = missing.length ? meta(missing.map((q) => q.qid)) : new Map()
+  for (const q of out) {
+    const bank = fromBank.get(q.qid)
+    q.module = q.last?.module || bank?.module || ''
+    q.category = q.last?.category || bank?.category || ''
+  }
+
+  // 最近做过的在前，还没答过的排最后
+  return out.sort((a, b) => (b.last?.answeredAt ?? -1) - (a.last?.answeredAt ?? -1))
+}
+
+/**
+ * 同一块（错题本或收藏 + 模块、大类、时长筛选）里，某道题的前一道和后一道。
+ * 顺序和列表一致：最近做过的在前。还没答过的收藏题不进这条链（没有可回看的作答）。
+ */
+export function bookNeighbors(
+  db: DatabaseSync,
+  meta: (qids: string[]) => Map<string, { module: string; category: string }>,
+  qid: string,
+  opts: { source: 'wrong' | 'starred'; modules?: string[]; categories?: string[]; durations?: string[] },
+): AttemptNeighbors {
+  const chain = listBook(db, meta).filter((q) => {
+    if (q.retired || !q.last) return false
+    if (opts.source === 'wrong' ? !q.inWrongBook : !q.starred) return false
+    if (opts.modules?.length && !opts.modules.includes(q.module)) return false
+    if (opts.categories?.length && !opts.categories.includes(q.category)) return false
+    if (opts.durations?.length && !opts.durations.includes(durationOf(q.last.timeMs))) return false
+    return true
+  })
+  const idx = chain.findIndex((q) => q.qid === qid)
+  if (idx < 0) return { prev: null, next: null }
+  return { prev: chain[idx - 1]?.last ?? null, next: chain[idx + 1]?.last ?? null }
+}

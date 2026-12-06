@@ -1,0 +1,92 @@
+import type { Hono } from 'hono'
+import { z } from 'zod'
+import { rows } from '../db'
+import { bookNeighbors, getBookMark, listBook, setBookMark } from '../book'
+import { durationIds } from '../../shared/duration'
+import type { BookMark, BookQuestion } from '../../shared/types'
+import type { ApiDeps } from './index'
+
+const Patch = z
+  .object({
+    /** 收藏（true）或取消收藏（false）。没传就不动 */
+    starred: z.boolean().optional(),
+    /** 移出错题本（false）或找回来（true）。没传就不动 */
+    inWrongBook: z.boolean().optional(),
+    /** 标 / 取消「不再练习」。没传就不动 */
+    retired: z.boolean().optional(),
+  })
+  .refine((v) => v.starred !== undefined || v.inWrongBook !== undefined || v.retired !== undefined, '至少要改一项')
+
+/** 列表页进入题目后沿列表浏览：同筛选下某道题的前一道和后一道 */
+const Neighbors = z.object({
+  source: z.enum(['wrong', 'starred']),
+  qid: z.string().min(1),
+  modules: z.array(z.string()).optional(),
+  categories: z.array(z.string()).optional(),
+  durations: z.array(z.enum(durationIds)).optional(),
+})
+
+/** 这道题属于哪个科目：答过就从作答记录里取，没答过就到题库里找。两边都没有返回 null */
+export function subjectOf(deps: ApiDeps, qid: string): string | null {
+  const attempted = rows<{ subject: string }>(deps.db, 'SELECT subject FROM attempts WHERE qid = ? AND deleted = 0 LIMIT 1', qid)[0]
+  if (attempted) return attempted.subject
+  for (const [subject, bank] of Object.entries(deps.banks)) {
+    if (bank.ready && bank.get('SELECT 1 AS n FROM questions WHERE qid = ?', qid)) return subject
+  }
+  return null
+}
+
+/** 到题库里查一批题的模块和大类 */
+function bankMeta(deps: ApiDeps, qids: string[]): Map<string, { module: string; category: string }> {
+  const out = new Map<string, { module: string; category: string }>()
+  for (const bank of Object.values(deps.banks)) {
+    if (!bank.ready) continue
+    for (let i = 0; i < qids.length; i += 500) {
+      const part = qids.slice(i, i + 500)
+      for (const q of bank.query<{ qid: string; module: string; category: string }>(
+        `SELECT qid, module, category FROM questions WHERE qid IN (${part.map(() => '?').join(',')})`,
+        ...part,
+      )) {
+        out.set(q.qid, { module: q.module ?? '', category: q.category ?? '' })
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * GET /api/book/neighbors  同筛选下某道题的前一道和后一道（列表里沿列表浏览用）
+ * GET /api/book            带标记的题：错题本里的、收藏的、停练的，页面按标记各取所需
+ * GET /api/book/:qid       这道题的收藏、错题本、停练状态
+ * PUT /api/book/:qid       收藏 / 移出错题本，标 / 取消「不再练习」
+ */
+export function registerBook(api: Hono, deps: ApiDeps): void {
+  // 要放在 /book/:qid 前面注册
+  api.get('/book/neighbors', (c) => {
+    const parsed = Neighbors.safeParse({
+      source: c.req.query('source'),
+      qid: c.req.query('qid'),
+      modules: c.req.queries('modules'),
+      categories: c.req.queries('categories'),
+      durations: c.req.queries('durations'),
+    })
+    if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
+    const { source, qid, modules, categories, durations } = parsed.data
+    return c.json(bookNeighbors(deps.db, (qids) => bankMeta(deps, qids), qid, { source, modules, categories, durations }))
+  })
+
+  api.get('/book', (c) => c.json({ questions: listBook(deps.db, (qids) => bankMeta(deps, qids)) } satisfies { questions: BookQuestion[] }))
+
+  api.get('/book/:qid', (c) => c.json(getBookMark(deps.db, c.req.param('qid')) satisfies BookMark))
+
+  api.put('/book/:qid', async (c) => {
+    const parsed = Patch.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+    const qid = c.req.param('qid')
+    const subject = subjectOf(deps, qid)
+    if (!subject) return c.json({ error: 'question_missing' }, 404)
+    const mark = setBookMark(deps.db, qid, subject, parsed.data)
+    deps.sync.notify()
+    return c.json({ mark } satisfies { mark: BookMark })
+  })
+}

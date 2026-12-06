@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import Sheet from './components/Sheet'
-import TopBar from './components/TopBar'
 import PracticeView from './views/PracticeView'
-import StatsView from './views/StatsView'
+import PapersView from './views/PapersView'
+import WrongBookView from './views/WrongBookView'
+import StarredView from './views/StarredView'
+import HistoryView from './views/HistoryView'
 import SettingsView from './views/SettingsView'
 import HomeView from './views/HomeView'
 import { bootstrap } from './lib/api'
@@ -38,13 +40,27 @@ export default function App() {
   switch (route.name) {
     case 'home':
       return <HomeView />
-    case 'stats':
-      return <StatsView />
+    case 'papers':
+      return <PapersView />
+    case 'wrong':
+      return <WrongBookView />
+    case 'starred':
+      return <StarredView />
+    case 'history':
+      return <HistoryView />
     case 'settings':
       return <SettingsView />
     case 'practice':
-      // 以会话 id（和回看的题号）作为 key：换一组题、换一道题回看时整个答题页从头开始
-      return <PracticeView key={route.seq ? `${route.id}/${route.seq}` : route.id} id={route.id} seq={route.seq} />
+      // 以会话 id（和回看的题号）作为 key：换一组题、换一道题回看时整个答题页从头开始。
+      // ctx 是从哪个列表进来的（?from=…）：下一题沿列表走
+      return (
+        <PracticeView
+          key={route.seq ? `${route.id}/${route.seq}` : route.id}
+          id={route.id}
+          seq={route.seq}
+          ctx={route.query}
+        />
+      )
     default:
       return (
         <Sheet>

@@ -5,7 +5,8 @@
   display: flex;
   align-items: stretch;
   height: 56px;
-  padding: 0 var(--pad-x);
+  margin: 0 -16px;
+  padding: 0 32px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
@@ -30,9 +31,11 @@
   margin-left: -16px;
 }
 
-.nav a {
+.nav a,
+.edge a {
   position: relative;
   display: flex;
+  gap: 6px;
   align-items: center;
   padding: 0 16px;
   color: var(--ink-3);
@@ -40,18 +43,26 @@
   text-decoration: none;
 }
 
-.nav a:hover {
+/* 设置退到视野边缘 */
+.edge {
+  display: flex;
+  margin-left: auto;
+}
+
+.nav a:hover,
+.edge a:hover {
   background: var(--tint);
   color: var(--ink);
 }
 
 /* 当前页：字变深，栏的下沿压一道朱砂线 */
-.nav a[aria-current="page"] {
+.nav a[aria-current="page"],
+.edge a[aria-current="page"] {
   color: var(--ink);
   font-weight: 600;
 }
 
-.nav a[aria-current="page"]::after {
+.edge a[aria-current="page"]::after {
   position: absolute;
   right: 16px;
   bottom: -1px;
@@ -64,7 +75,7 @@
 .version {
   display: flex;
   align-items: center;
-  margin-left: auto;
+  padding-left: 8px;
   color: var(--ink-3);
   font-size: 12px;
 }

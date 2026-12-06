@@ -83,6 +83,23 @@
   color: var(--on-accent);
 }
 
+/* 卡片：多卡布局里的每一张。实心底压住网格，发丝线描边，轻投影 */
+.card {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
+}
+
+.card--flush {
+  margin-bottom: -1px;
+}
+
+kbd {
+  border-color: color-mix(in srgb, var(--on-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--on-accent) 12%, transparent);
+  color: var(--on-accent);
+}
+
 /* 格子选择：发丝线分成的小格。选中的格子底色变朱砂淡色、下沿一道朱砂线。
    --cell-min 是每个格子的最小宽度，决定一行放几个。 */
 .cells {
@@ -140,10 +157,10 @@
   justify-content: center;
 }
 
-/* 定宽格子：一行能放几个由最小宽度决定，每个格子一样宽，最后一行不满也不拉开 */
+/* 定宽格子：格子撑满整行（auto-fit 会收掉空轨道），一行放几个由最小宽度决定 */
 .cellsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--cell-min, 72px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(var(--cell-min, 72px), 1fr));
 }
 
 .cellsGrid .cell {

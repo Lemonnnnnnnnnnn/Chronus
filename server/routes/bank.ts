@@ -1,8 +1,9 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { bankInfo } from '../bankinfo'
-import { countCandidates } from '../selection'
-import type { BankInfo } from '../../shared/types'
+import { bankInfo, papersInfo } from '../bankinfo'
+import { questionStatus } from '../book'
+import { countCandidates, poolSize } from '../selection'
+import type { BankInfo, PaperInfo } from '../../shared/types'
 import type { ApiDeps } from './index'
 
 const Query = z.object({
@@ -14,7 +15,11 @@ const Query = z.object({
   regions: z.array(z.string()).optional(),
 })
 
-/** GET /api/bank —— 首页选题要用的题库概览；GET /api/bank/match —— 某个范围里可出的题数 */
+/**
+ * GET /api/bank        首页选题要用的题库概览
+ * GET /api/papers      题库里的整套真题列表（新的在前、题多的在前）
+ * GET /api/bank/match  某个范围里的题数，以及其中练习池里还有多少题能出（没做过的、习题本里的）
+ */
 export function registerBank(api: Hono, deps: ApiDeps): void {
   api.get('/bank', (c) => {
     const banks: Record<string, BankInfo> = {}
@@ -22,6 +27,12 @@ export function registerBank(api: Hono, deps: ApiDeps): void {
       if (bank.ready && bank.info) banks[bank.info.subject] = bankInfo(bank)
     }
     return c.json({ banks })
+  })
+
+  api.get('/papers', (c) => {
+    const bank = deps.banks.xingce
+    if (!bank?.ready) return c.json({ papers: [] } satisfies { papers: PaperInfo[] })
+    return c.json({ papers: papersInfo(bank) } satisfies { papers: PaperInfo[] })
   })
 
   api.get('/bank/match', (c) => {
@@ -36,6 +47,6 @@ export function registerBank(api: Hono, deps: ApiDeps): void {
     const { subject, ...scope } = parsed.data
     const bank = deps.banks[subject]
     if (!bank?.ready) return c.json({ error: 'bank_not_ready', subject }, 503)
-    return c.json({ count: countCandidates(bank, scope) })
+    return c.json({ count: countCandidates(bank, scope), pool: poolSize(bank, questionStatus(deps.db), scope) })
   })
 }

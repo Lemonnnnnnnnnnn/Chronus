@@ -5,8 +5,11 @@ import type { SecretStore } from '../secrets'
 import type { SyncService } from '../sync/service'
 import type { Subject } from '../../shared/types'
 import { registerAi } from './ai'
+import { registerAnnotations } from './annotations'
 import { registerAttempts } from './attempts'
 import { registerBank } from './bank'
+import { registerBook } from './book'
+import { registerNotes } from './notes'
 import { registerQuestions } from './questions'
 import { registerSessions } from './sessions'
 import { registerSettings } from './settings'
@@ -32,6 +35,9 @@ export function createApi(deps: ApiDeps): Hono {
   registerSessions(api, deps)
   registerQuestions(api, deps)
   registerAttempts(api, deps)
+  registerBook(api, deps)
+  registerAnnotations(api, deps)
+  registerNotes(api, deps)
   registerStats(api, deps)
   registerSettings(api, deps)
   registerAi(api, deps)

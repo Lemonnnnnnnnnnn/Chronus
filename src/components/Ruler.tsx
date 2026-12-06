@@ -1,6 +1,6 @@
 import styles from './Ruler.module.css'
 
-export type TickState = 'unanswered' | 'correct' | 'wrong' | 'timeout'
+export type TickState = 'unanswered' | 'submitted' | 'correct' | 'wrong' | 'timeout'
 
 interface RulerProps {
   states: TickState[]
@@ -29,7 +29,7 @@ export default function Ruler({ states, current, onSelect }: RulerProps) {
           className={[styles.tick, styles[state], i === current ? styles.current : '']
             .filter(Boolean)
             .join(' ')}
-          aria-label={`第 ${i + 1} 题${state === 'unanswered' ? '' : state === 'correct' ? '，答对' : state === 'wrong' ? '，答错' : '，超时'}`}
+          aria-label={`第 ${i + 1} 题${state === 'unanswered' ? '' : state === 'submitted' ? '，已提交' : state === 'correct' ? '，答对' : state === 'wrong' ? '，答错' : '，超时'}`}
           tabIndex={-1}
           onClick={() => onSelect?.(i)}
         />

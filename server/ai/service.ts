@@ -1,17 +1,19 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { ZodType } from 'zod'
+import { z, type ZodType } from 'zod'
 import { newId } from '../ids'
 import type { SecretStore } from '../secrets'
-import { AiError, createAiClient, type ChatMessage } from './client'
+import type { ReasoningEffort } from '../../shared/effort'
+import { AiError, type ChatMessage } from './client'
+import { generateAiText } from './sdk'
 import { extractJson, parseJson } from './json'
 
-/** 智谱 API Key 在钥匙串里的名字 */
-export const ZHIPU_KEY_NAME = 'zhipu.apiKey'
+/** AI 密钥在钥匙串里的名字 */
+export const AI_KEY_NAME = 'ai.key'
 
 export class AiNotConfiguredError extends Error {
   constructor() {
-    super('还没有配置智谱 API Key')
+    super('还没有配置 AI 接口')
     this.name = 'AiNotConfiguredError'
   }
 }
@@ -23,13 +25,17 @@ export class AiNotConfiguredError extends Error {
 export interface AiTask<Input, Output> {
   /** 缓存里的任务名 */
   name: string
-  model: string
-  reasoningEffort: 'low' | 'high' | 'max'
+  /** 任务自带的模型只是备选；真正生效的是设置里配的模型 */
+  model?: string
+  /** 任务自带的思考深度只是备选；真正生效的是设置里配的 */
+  reasoningEffort: ReasoningEffort
   /** 提示词版本：改了提示词就加一，旧缓存自动作废 */
   version: number
   maxTokens?: number
+  /** 纯文本任务：模型直接回正文，不走 JSON 提取 */
+  plain?: boolean
   build(input: Input): ChatMessage[]
-  /** 模型返回的 JSON 应有的样子 */
+  /** 模型返回的 JSON 应有的样子；纯文本任务是 z.string() */
   schema: ZodType<Output>
 }
 
@@ -37,6 +43,12 @@ export interface AiDeps {
   db: DatabaseSync
   secrets: SecretStore
   fetchImpl: typeof fetch
+  /** 完整的 chat/completions 地址；不填用默认服务（智谱） */
+  endpoint?: string
+  /** 手动指定的模型，覆盖各任务自带的 */
+  model?: string | null
+  /** null 表示这个模型不认 reasoning_effort，不发；不填（undefined）才用任务自带的 */
+  reasoningEffort?: ReasoningEffort | null
 }
 
 export interface TaskResult<Output> {
@@ -68,7 +80,7 @@ export function getCached<Input, Output>(
     .get(task.name, qid, hash) as CacheRow | undefined
   if (!r) return null
   const parsed = task.schema.safeParse(parseJson(r.output_json))
-  return parsed.success ? { output: parsed.data, model: r.model ?? task.model, cached: true } : null
+  return parsed.success ? { output: parsed.data, model: r.model ?? '', cached: true } : null
 }
 
 /** 先查缓存，没有才调模型；调完存进缓存 */
@@ -81,19 +93,36 @@ export async function runTask<Input, Output>(
   const hit = getCached(deps.db, task, key.qid, key.hash)
   if (hit) return hit
 
-  const apiKey = await deps.secrets.get(ZHIPU_KEY_NAME)
+  const apiKey = await deps.secrets.get(AI_KEY_NAME)
   if (!apiKey) throw new AiNotConfiguredError()
 
-  const client = createAiClient({ apiKey, fetchImpl: deps.fetchImpl })
-  const raw = await client.complete({
-    model: task.model,
-    messages: task.build(input),
-    json: true,
-    reasoningEffort: task.reasoningEffort,
-    maxTokens: task.maxTokens,
-  })
-  const parsed = task.schema.safeParse(extractJson(raw))
-  if (!parsed.success) throw new AiError('failed', '模型返回的内容格式不对，没有采用')
+  const model = deps.model || task.model
+  if (!model) throw new AiError('invalid', '还没有选择模型，请到「设置 → AI 解析」里选择')
+  const raw = await generateAiText(
+    {
+      apiKey,
+      fetchImpl: deps.fetchImpl,
+      endpoint: deps.endpoint ?? 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+      reasoningEffort: deps.reasoningEffort === undefined ? task.reasoningEffort : deps.reasoningEffort,
+    },
+    {
+      model,
+      messages: task.build(input),
+      json: !task.plain,
+      maxTokens: task.maxTokens,
+    },
+  )
+  let data: Output
+  if (task.plain) {
+    // 纯文本任务：正文直接采用
+    const text = raw.trim()
+    if (!text) throw new AiError('failed', '模型没有返回内容')
+    data = text as Output
+  } else {
+    const parsed = task.schema.safeParse(extractJson(raw))
+    if (!parsed.success) throw new AiError('failed', '模型返回的内容格式不对，没有采用')
+    data = parsed.data
+  }
 
   const now = Date.now()
   deps.db
@@ -103,6 +132,6 @@ export async function runTask<Input, Output>(
        ON CONFLICT (task, qid, input_hash) DO UPDATE
           SET model = excluded.model, output_json = excluded.output_json, updated_at = excluded.updated_at, deleted = 0`,
     )
-    .run(newId(), task.name, key.qid, key.hash, task.model, JSON.stringify(parsed.data), now, now)
-  return { output: parsed.data, model: task.model, cached: false }
+    .run(newId(), task.name, key.qid, key.hash, model, JSON.stringify(data), now, now)
+  return { output: data, model, cached: false }
 }

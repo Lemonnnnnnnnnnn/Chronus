@@ -154,6 +154,43 @@ test('两台设备来回同步：记录取并集，重复同步不再产生改�
   b.close()
 })
 
+test('笔记和习题本的标记（一题一条）也在设备之间同步，推完再读回自己的文件不会出错', async () => {
+  const gh = fake()
+  const a = device(gh)
+  const b = device(gh)
+  await a.configure()
+  await b.configure()
+  const mark = (db: SyncEngineDeps['db'], qid: string, state: string, retired: number, at: number) =>
+    db.prepare("INSERT OR REPLACE INTO favorites (qid, subject, created_at, updated_at, state, retired) VALUES (?, 'xingce', ?, ?, ?, ?)").run(qid, at, at, state, retired)
+
+  a.db.prepare("INSERT INTO notes (qid, subject, text, updated_at) VALUES ('q1', 'xingce', 'A 上的笔记', ?)").run(at(3))
+  mark(a.db, 'q1', 'on', 0, at(3))
+  mark(a.db, 'q2', 'off', 1, at(3))
+  const first = await a.sync()
+  assert.equal(first.pushed, 3)
+
+  const bFirst = await b.sync()
+  assert.equal(bFirst.pulled, 3)
+  assert.equal((b.db.prepare("SELECT text FROM notes WHERE qid = 'q1'").get() as { text: string }).text, 'A 上的笔记')
+  assert.deepEqual({ ...b.db.prepare("SELECT state, retired FROM favorites WHERE qid = 'q2'").get() }, { state: 'off', retired: 1 })
+
+  // B 上改了这道题的笔记和标记，再回到 A
+  b.db.prepare("UPDATE notes SET text = 'B 改过的', updated_at = ? WHERE qid = 'q1'").run(at(21))
+  mark(b.db, 'q1', 'off', 0, at(21))
+  b.tick(22)
+  await b.sync()
+  a.tick(23)
+  assert.equal((await a.sync()).pulled, 2)
+  assert.equal((a.db.prepare("SELECT text FROM notes WHERE qid = 'q1'").get() as { text: string }).text, 'B 改过的')
+  assert.deepEqual({ ...a.db.prepare("SELECT state FROM favorites WHERE qid = 'q1'").get() }, { state: 'off' })
+
+  // 各自都没有要推的了
+  b.tick(23)
+  assert.deepEqual([(await a.sync()).pushed, (await b.sync()).pushed], [0, 0])
+  a.close()
+  b.close()
+})
+
 test('两台设备各自改了同一条记录：以更新时间新的为准，两边最终一致', async () => {
   const gh = fake()
   const a = device(gh)

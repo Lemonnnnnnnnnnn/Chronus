@@ -1,6 +1,12 @@
 .body {
   flex: 1;
-  padding: 40px var(--pad-x) 80px;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 0;
 }
 
 .head {
@@ -8,7 +14,11 @@
   justify-content: space-between;
   gap: 24px;
   align-items: center;
-  margin-bottom: 28px;
+  margin-bottom: 0;
+  padding: 12px 24px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
 }
 
 .head :global(.label) {
@@ -42,6 +52,10 @@
 
 /* ---------- 总览数字：四格，竖发丝线分隔 ---------- */
 .kpis {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
+  padding: 16px 24px 20px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   border-top: 1px solid var(--line-strong);
@@ -80,6 +94,9 @@
 
 /* ---------- 分区 ---------- */
 .block {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
   margin-top: 44px;
 }
 

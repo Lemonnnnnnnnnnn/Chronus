@@ -1,5 +1,5 @@
 import type { Bank } from './bank'
-import type { BankInfo } from '../shared/types'
+import type { BankInfo, PaperInfo } from '../shared/types'
 
 /** 模块的固定展示顺序（大致按行测卷面顺序） */
 export const MODULE_ORDER = ['常识判断', '政治理论', '言语理解与表达', '数量关系', '判断推理', '资料分析']
@@ -7,6 +7,18 @@ export const MODULE_ORDER = ['常识判断', '政治理论', '言语理解与表
 const rank = (m: string) => {
   const i = MODULE_ORDER.indexOf(m)
   return i < 0 ? MODULE_ORDER.length : i
+}
+
+/** 题库里的一套套真题：卷名、年份、地区、可作答题数。新的在前、题多的在前 */
+export function papersInfo(bank: Bank): PaperInfo[] {
+  return bank
+    .query<{ paper: string; region: string | null; year: number | null; questions: number }>(
+      `SELECT p.paper AS paper, MAX(p.region) AS region, MAX(p.year) AS year, COUNT(DISTINCT p.qid) AS questions
+         FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0
+        GROUP BY p.paper
+        ORDER BY year DESC, questions DESC, paper`,
+    )
+    .map((p) => ({ paper: p.paper, region: p.region ?? '', year: p.year ?? 0, questions: p.questions }))
 }
 
 /** 题库概览：各模块和大类的可作答题数、可选的年份和地区 */

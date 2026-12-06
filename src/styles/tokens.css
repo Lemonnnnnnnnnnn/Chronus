@@ -33,6 +33,13 @@
   --bad: #b5362b;
   --bad-soft: #f9e6e3;
 
+  /* 划词批注的高亮底色（黄 绿 蓝 粉 紫） */
+  --hl-yellow: #f2d478;
+  --hl-green: #b9dfc4;
+  --hl-blue: #b5d3f2;
+  --hl-rose: #f4c4cf;
+  --hl-purple: #d9c9f2;
+
   /* 制图蓝：网格、刻度、辅助标注 */
   --blue: #3f6fb5;
   --blue-ink: #86a3cf;
@@ -42,13 +49,20 @@
   --shadow-2: 2px 2px 0 rgba(31, 29, 26, 0.08);
   --shadow-accent: 3px 3px 0 rgba(184, 67, 28, 0.2);
 
+  /* 图片放大层：压暗页面的幕布、幕布上的提示字，和图片的衬底（透明底的公式图要有浅色衬底才看得清） */
+  --scrim: rgba(31, 29, 26, 0.88);
+  --scrim-ink: rgba(255, 253, 249, 0.7);
+  --figure-bg: #fff;
+  --figure-ring: rgba(255, 255, 255, 0.25);
+
   --radius: 0;
 
   --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "Paper Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
 
   /* 版心：内容栏宽度 760，正文列 648 */
-  --sheet-w: 760px;
+  /* 版心：宽屏下加宽到 1160，版面利用率更高；窄屏时留出纸外的网格 */
+  --sheet-w: min(1160px, calc(100vw - 128px));
   --content-w: 648px;
   --pad-x: 56px;
 }
@@ -85,4 +99,10 @@
 
   --shadow-2: 2px 2px 0 rgba(0, 0, 0, 0.4);
   --shadow-accent: 3px 3px 0 rgba(0, 0, 0, 0.35);
+
+  /* 暗色下幕布更黑；衬底用比纯白暗两档的暖白，不晃眼 */
+  --scrim: rgba(0, 0, 0, 0.86);
+  --scrim-ink: #aba397;
+  --figure-bg: #d9d3c7;
+  --figure-ring: rgba(232, 227, 219, 0.22);
 }

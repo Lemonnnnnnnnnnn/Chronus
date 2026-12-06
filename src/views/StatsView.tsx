@@ -85,7 +85,7 @@ export default function StatsView() {
 
   return (
     <Sheet>
-      <TopBar active="stats" />
+          <TopBar active="home" />
       <main className={styles.body}>
         <div className={styles.head}>
           <h1 className="label">统计</h1>

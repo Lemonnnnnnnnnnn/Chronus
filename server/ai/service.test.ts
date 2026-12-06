@@ -11,7 +11,7 @@ import type { SecretStore } from '../secrets'
 import { AiError } from './client'
 import { htmlToText, imageFileName } from './html'
 import { encodePng, webpToPng } from './images'
-import { AiNotConfiguredError, ZHIPU_KEY_NAME, getCached, inputHash, runTask, type AiTask } from './service'
+import { AiNotConfiguredError, AI_KEY_NAME, getCached, inputHash, runTask, type AiTask } from './service'
 
 // ---------- 题库 HTML 转文本 ----------
 
@@ -105,7 +105,7 @@ const double: AiTask<{ n: number }, { n: number }> = {
 function fixture(content: string | ((body: { messages: { content: string }[] }) => string)) {
   const dir = mkdtempSync(path.join(tmpdir(), 'chronus-ai-'))
   const db = openAppDb(path.join(dir, 'app.db'))
-  const secrets = secretStore({ [ZHIPU_KEY_NAME]: 'test-key' })
+  const secrets = secretStore({ [AI_KEY_NAME]: 'test-key' })
   const calls: { content: string }[] = []
   const fetchImpl: typeof fetch = async (_input, init) => {
     const body = JSON.parse(init!.body as string) as { messages: { content: string }[] }
@@ -157,7 +157,7 @@ test('模型返回的结构不对就不采用，也不写缓存；缓存里的�
 test('没有配置 API Key 时不调模型', async () => {
   const f = fixture('{"n": 2}')
   try {
-    await f.secrets.delete(ZHIPU_KEY_NAME)
+    await f.secrets.delete(AI_KEY_NAME)
     await assert.rejects(runTask(f.deps, double, { qid: 'q1', hash: 'h' }, { n: 1 }), AiNotConfiguredError)
     assert.equal(f.calls.length, 0)
   } finally {

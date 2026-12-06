@@ -142,6 +142,107 @@ test('远端记录带着本地没有的列时丢掉；缺了本地必需的列�
   assert.deepEqual({ ...full }, { session_id: 's1', chosen: 'C' })
 })
 
+const FAVORITE = {
+  t: 'favorites',
+  id: 'q1',
+  u: 1200,
+  d: 0,
+  c: { subject: 'xingce', created_at: 1200, state: 'on', retired: 1 },
+} as RecordLine
+
+test('favorites、notes 一题一条：主键是 qid，推出去再并回来还是这道题', () => {
+  const source = freshDb()
+  const at = 1300
+  source
+    .prepare("INSERT INTO favorites (qid, subject, created_at, updated_at, state, retired) VALUES ('q1', 'xingce', ?, ?, 'on', 1), ('q2', 'xingce', ?, ?, 'off', 0)")
+    .run(at, at, at, at)
+  source.prepare("INSERT INTO notes (qid, subject, text, updated_at) VALUES ('q1', 'xingce', '笔记', ?)").run(at)
+
+  // 每条记录的 id 是自己的 qid，不再是 undefined
+  const lines = pendingLines(source, 0)
+  assert.deepEqual(
+    lines.map((l) => `${l.t}:${l.id}`).sort(),
+    ['favorites:q1', 'favorites:q2', 'notes:q1'],
+  )
+
+  const target = freshDb()
+  assert.deepEqual(outcome(applyLines(target, parseLines(encodeLines(lines)))), { added: 3, updated: 0, skipped: 0, applied: ['q1', 'q2', 'q1'] })
+  assert.deepEqual({ ...target.prepare("SELECT * FROM favorites WHERE qid = 'q1'").get() }, { ...source.prepare("SELECT * FROM favorites WHERE qid = 'q1'").get() })
+  assert.equal((target.prepare("SELECT text FROM notes WHERE qid = 'q1'").get() as { text: string }).text, '笔记')
+
+  // 早于「习题本」那一版的记录没有 state、retired：并进来用列的默认值
+  const { state: _state, retired: _retired, ...old } = FAVORITE.c
+  applyLines(target, [{ ...FAVORITE, id: 'q9', u: 900, c: old }])
+  assert.deepEqual({ ...target.prepare("SELECT state, retired FROM favorites WHERE qid = 'q9'").get() }, { state: 'on', retired: 0 })
+})
+
+test('早期版本把 favorites、notes 的 id 写成了 "undefined"：按键所在的 qid 读回来，同一道题只留最新的一条', () => {
+  const broken = [
+    JSON.stringify({ t: 'notes', id: 'undefined', u: 100, d: 0, c: { qid: 'q1', subject: 'xingce', text: '旧笔记' } }),
+    JSON.stringify({ t: 'notes', id: 'undefined', u: 200, d: 0, c: { qid: 'q2', subject: 'xingce', text: '另一条' } }),
+    JSON.stringify({ t: 'notes', id: 'undefined', u: 150, d: 0, c: { qid: 'q1', subject: 'xingce', text: '新笔记' } }),
+    // 缺了 qid 的坏行只能跳过
+    JSON.stringify({ t: 'notes', id: 'undefined', u: 150, d: 0, c: { subject: 'xingce', text: '没有题号' } }),
+  ].join('\n')
+
+  const parsed = parseLines(broken)
+  assert.deepEqual(parsed.map((l) => [l.id, (l.c as { text: string }).text]), [
+    ['q1', '旧笔记'],
+    ['q2', '另一条'],
+    ['q1', '新笔记'],
+  ])
+  // 并进文件时按 qid 去重，写回去的 id 已经是 qid
+  const merged = parseLines(mergeFile(broken, [{ ...FAVORITE, c: { ...FAVORITE.c } }]))
+  assert.deepEqual(
+    merged.map((l) => `${l.t}:${l.id}:${l.u}`),
+    ['notes:q1:150', 'notes:q2:200', 'favorites:q1:1200'],
+  )
+
+  const db = freshDb()
+  assert.deepEqual(outcome(applyLines(db, parsed)), { added: 2, updated: 1, skipped: 0, applied: ['q1', 'q2', 'q1'] })
+  const notes = db.prepare('SELECT qid, text, updated_at FROM notes ORDER BY qid').all()
+  assert.deepEqual(notes.map((n) => ({ ...n })), [
+    { qid: 'q1', text: '新笔记', updated_at: 150 },
+    { qid: 'q2', text: '另一条', updated_at: 200 },
+  ])
+})
+
+const ANNOTATION = {
+  t: 'annotations',
+  id: 'anno-1',
+  u: 1300,
+  d: 0,
+  c: { qid: 'q1', subject: 'xingce', field: 'analysis', quote: '正确答案', prefix: '所以选', suffix: '，因为', color: 'yellow', note: '划重点', created_at: 1300 },
+} as RecordLine
+
+test('annotations（划词批注）也走同一套同步', () => {
+  const source = freshDb()
+  const at = 1400
+  source
+    .prepare(
+      "INSERT INTO annotations (id, qid, subject, field, quote, prefix, suffix, color, note, created_at, updated_at) VALUES ('anno-1', 'q1', 'xingce', 'analysis', '正确答案', '所以选', '，因为', 'rose', '划重点', ?, ?)",
+    )
+    .run(at, at)
+  const lines = pendingLines(source, 0)
+  assert.deepEqual(lines.map((l) => `${l.t}:${l.id}`), ['annotations:anno-1'])
+
+  const target = freshDb()
+  assert.deepEqual(outcome(applyLines(target, parseLines(encodeLines(lines)))), { added: 1, updated: 0, skipped: 0, applied: ['anno-1'] })
+  const row = { ...target.prepare('SELECT * FROM annotations WHERE id = ?').get('anno-1') }
+  assert.deepEqual({ ...row, updated_at: undefined }, {
+    id: 'anno-1', qid: 'q1', subject: 'xingce', field: 'analysis', quote: '正确答案',
+    prefix: '所以选', suffix: '，因为', color: 'rose', note: '划重点', created_at: at, updated_at: undefined, deleted: 0,
+  })
+
+  // 批注文字改动也同步过去；软删同样
+  source.prepare("UPDATE annotations SET note = '改过的批注', updated_at = ? WHERE id = 'anno-1'").run(at + 10)
+  applyLines(target, pendingLines(source, at))
+  assert.equal((target.prepare('SELECT note FROM annotations WHERE id = ?').get('anno-1') as { note: string }).note, '改过的批注')
+  source.prepare("UPDATE annotations SET deleted = 1, updated_at = ? WHERE id = 'anno-1'").run(at + 20)
+  applyLines(target, pendingLines(source, at + 10))
+  assert.equal((target.prepare('SELECT deleted FROM annotations WHERE id = ?').get('anno-1') as { deleted: number }).deleted, 1)
+})
+
 test('坏行跳过；不认识的表跳过', () => {
   const lines = parseLines(['not json', '{"t":"users","id":"x","u":1,"d":0,"c":{}}', JSON.stringify(SESSION), ''].join('\n'))
   assert.deepEqual(lines, [SESSION])

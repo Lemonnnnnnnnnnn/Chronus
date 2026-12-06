@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { RotateCw } from 'lucide-react'
 import type { UpdateInfo } from '../../shared/types'
 import styles from './UpdatePanel.module.css'
 
@@ -75,6 +76,7 @@ export default function UpdatePanel() {
           </button>
         )}
         <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void bridge.checkUpdate()}>
+          <RotateCw size={13} strokeWidth={1.75} aria-hidden />
           检查更新
         </button>
       </span>

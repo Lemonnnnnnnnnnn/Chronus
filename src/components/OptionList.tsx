@@ -2,7 +2,7 @@ import type { QType, QuestionOption } from '../../shared/types'
 import RichText from './RichText'
 import styles from './OptionList.module.css'
 
-export type AnswerPhase = 'answering' | 'submitting' | 'revealed'
+export type AnswerPhase = 'answering' | 'submitting' | 'submitted' | 'revealed'
 
 interface OptionListProps {
   options: QuestionOption[]
@@ -16,7 +16,7 @@ interface OptionListProps {
 
 /** 每个选项的状态类名：提交前只有选中态，提交后才有对错颜色 */
 function stateClass(phase: AnswerPhase, selected: boolean, key: string, answer: string | null, chosen: string | null): string {
-  if (phase === 'answering') return selected ? styles.sel : ''
+  if (phase !== 'revealed') return selected ? styles.sel : ''
   const isAnswer = !!answer?.includes(key)
   const isChosen = !!chosen?.includes(key)
   if (isAnswer) return styles.ok
@@ -61,8 +61,8 @@ export default function OptionList({ options, qtype, phase, selection, answer, c
     <ol className={styles.options}>
       {options.map((o) => {
         const selected = selection.includes(o.key)
-        const isAnswer = locked && !!answer?.includes(o.key)
-        const isChosen = locked && !!chosen?.includes(o.key)
+        const isAnswer = phase === 'revealed' && !!answer?.includes(o.key)
+        const isChosen = phase === 'revealed' && !!chosen?.includes(o.key)
         const note = locked
           ? isAnswer && isChosen
             ? '你的选择 · 正确'

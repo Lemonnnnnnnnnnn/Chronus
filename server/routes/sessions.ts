@@ -1,11 +1,11 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { rows } from '../db'
+import { questionStatus } from '../book'
 import { newId } from '../ids'
-import { pickQuestions } from '../selection'
+import { pickPaperQuestions, pickQuestions } from '../selection'
 import type { Session, SessionDetail, SessionScope } from '../../shared/types'
 import type { ApiDeps } from './index'
-import { finishSession, getSession, listActiveSessions, sessionDetail } from '../sessionStore'
+import { finishSession, getSession, listActiveSessions, listRecentSessions, sessionDetail } from '../sessionStore'
 
 const CreateSession = z.object({
   subject: z.enum(['xingce', 'shenlun']),
@@ -16,6 +16,9 @@ const CreateSession = z.object({
       categories: z.array(z.string()).optional(),
       years: z.array(z.number().int()).optional(),
       regions: z.array(z.string()).optional(),
+      paper: z.string().min(1).max(200).optional(),
+      source: z.enum(['book', 'wrong', 'starred']).optional(),
+      // 旧版本的「优先没做过的题」开关。练习池现在是固定的，收下来但不再生效
       preferUnseen: z.boolean().optional(),
     })
     .optional(),
@@ -40,6 +43,8 @@ interface MetaRow {
 export function registerSessions(api: Hono, deps: ApiDeps): void {
   api.get('/sessions/active', (c) => c.json({ sessions: listActiveSessions(deps.db) }))
 
+  api.get('/sessions/recent', (c) => c.json({ sessions: listRecentSessions(deps.db) }))
+
   api.post('/sessions', async (c) => {
     const parsed = CreateSession.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)
@@ -47,23 +52,25 @@ export function registerSessions(api: Hono, deps: ApiDeps): void {
     const bank = deps.banks[body.subject]
     if (!bank.ready) return c.json({ error: 'bank_not_ready', subject: body.subject }, 503)
 
-    const scope: SessionScope = { ...(body.scope ?? {}), preferUnseen: body.scope?.preferUnseen ?? true }
+    // 新会话不再保存 preferUnseen：它已经不起作用，留着只会让人以为还能选
+    const { preferUnseen: _legacy, ...rest } = body.scope ?? {}
+    const scope: SessionScope = rest
     const limit: Session['limit'] = {
       kind: body.limit?.kind ?? 'none',
       seconds: body.limit?.seconds ?? null,
     }
-    const seen = new Set(
-      rows<{ qid: string }>(deps.db, 'SELECT DISTINCT qid FROM attempts WHERE deleted = 0').map((r) => r.qid),
-    )
-    const qids = pickQuestions(bank, seen, {
-      mode: body.mode,
-      modules: scope.modules,
-      categories: scope.categories,
-      years: scope.years,
-      regions: scope.regions,
-      count: body.count,
-      preferUnseen: scope.preferUnseen,
-    })
+    const status = questionStatus(deps.db)
+    // 模拟卷：一套真题按卷面顺序整卷出，排除停练；其余按练习池组卷
+    const qids = scope.paper
+      ? pickPaperQuestions(bank, scope.paper, status.retired)
+      : pickQuestions(bank, status, {
+          modules: scope.modules,
+          categories: scope.categories,
+          years: scope.years,
+          regions: scope.regions,
+          source: scope.source,
+          count: body.count,
+        })
     if (!qids.length) return c.json({ error: 'no_questions', subject: body.subject }, 422)
 
     // 从题库抄一份模块、题型，之后读会话不再依赖题库

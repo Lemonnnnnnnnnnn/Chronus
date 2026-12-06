@@ -26,11 +26,21 @@
     "icon": "node scripts/build-icon.mjs"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.100",
+    "@ai-sdk/react": "^4.0.196",
     "@hono/node-server": "^2.1.11",
+    "@milkdown/crepe": "^7.23.1",
+    "@milkdown/kit": "^7.23.1",
+    "@streamdown/math": "^1.0.4",
+    "ai": "^7.1.1",
     "electron-updater": "^6.8.11",
     "hono": "^4.13.23",
+    "lucide-react": "^1.88.0",
+    "react-resizable-panels": "^4.27.1",
+    "streamdown": "^2.8.1",
     "webp-wasm": "^1.0.6",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

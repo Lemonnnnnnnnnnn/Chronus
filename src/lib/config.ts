@@ -8,9 +8,9 @@ import { formatDuration } from './format'
  */
 export interface SessionConfig {
   mode: SessionMode
-  /** 定向练习选的模块；空数组表示还没选 */
+  /** 定向练习选的模块；空数组表示还没选（单选） */
   modules: string[]
-  /** 在选中的模块里再收窄；空数组表示该模块的全部大类 */
+  /** 在选中的模块里再收窄；空数组表示该模块的全部大类（单选） */
   categories: string[]
   years: number[]
   regions: string[]
@@ -18,7 +18,6 @@ export interface SessionConfig {
   limitKind: LimitKind
   /** 单题限时存秒数，整组限时也存秒数 */
   limitSeconds: number
-  preferUnseen: boolean
 }
 
 export const COUNTS = [10, 15, 20, 30, 50]
@@ -40,7 +39,6 @@ export const DEFAULT_CONFIG: SessionConfig = {
   count: 15,
   limitKind: 'none',
   limitSeconds: 60,
-  preferUnseen: true,
 }
 
 const KEY = 'chronus.config'
@@ -77,7 +75,6 @@ export function loadConfig(bank?: BankInfo | null): SessionConfig {
       merged.limitKind = raw.limitKind === 'per_question' || raw.limitKind === 'session' ? raw.limitKind : 'none'
       const [lo, hi] = LIMIT_RANGE[merged.limitKind === 'none' ? 'per_question' : merged.limitKind]
       merged.limitSeconds = typeof raw.limitSeconds === 'number' && raw.limitSeconds >= lo && raw.limitSeconds <= hi ? raw.limitSeconds : DEFAULT_CONFIG.limitSeconds
-      merged.preferUnseen = raw.preferUnseen !== false
     }
   } catch {
     /* 存储读不出来就用默认值 */
@@ -96,16 +93,14 @@ export function saveConfig(c: SessionConfig): SessionConfig {
 
 /** 转成组卷接口的请求体 */
 export function configBody(c: SessionConfig): CreateSessionBody {
-  const scope: NonNullable<CreateSessionBody['scope']> = { preferUnseen: c.preferUnseen }
-  if (c.mode === 'targeted') {
-    if (c.modules.length) scope.modules = c.modules
-    if (c.categories.length) scope.categories = c.categories
-  }
+  const scope: NonNullable<CreateSessionBody['scope']> = {}
+  if (c.modules.length) scope.modules = c.modules
+  if (c.categories.length) scope.categories = c.categories
   if (c.years.length) scope.years = c.years
   if (c.regions.length) scope.regions = c.regions
   return {
     subject: 'xingce',
-    mode: c.mode,
+    mode: 'targeted',
     scope,
     count: c.count,
     limit: { kind: c.limitKind, seconds: c.limitKind === 'none' ? null : c.limitSeconds },
@@ -144,24 +139,24 @@ export function describeFilters(years: number[], regions: string[]): string {
   return [yearsText(years), regions.join('、')].filter(Boolean).join(' · ')
 }
 
-/** 这组题是什么范围，带不带筛选：判断推理 · 逻辑判断 · 2024–2026 */
+/** 这组题是什么范围，带不带筛选；模拟卷直接显示卷名 */
 export function describeScope(session: Pick<Session, 'mode' | 'scope'>): string {
-  return [scopeText(session.scope, session.mode), describeFilters(session.scope.years ?? [], session.scope.regions ?? [])]
+  if (session.scope.paper) return session.scope.paper
+  const source = session.scope.source === 'wrong' ? '错题本' : session.scope.source === 'starred' ? '收藏' : session.scope.source === 'book' ? '习题本' : ''
+  return [
+    source,
+    scopeText(session.scope, session.mode),
+    describeFilters(session.scope.years ?? [], session.scope.regions ?? []),
+  ]
     .filter(Boolean)
     .join(' · ')
 }
 
-/** 底栏里的一句话：混合 · 优先新题 · 每题 60 秒 */
+/** 底栏里的一句话：混合 · 每题 60 秒 */
 export function describeConfig(c: SessionConfig): string {
   const limit =
     c.limitKind === 'none'
       ? '不限时'
       : `${c.limitKind === 'per_question' ? '每题' : '整组'} ${formatDuration(c.limitSeconds * 1000)}`
-  return [
-    c.mode === 'mixed' ? '混合' : c.modules.join('、'),
-    c.preferUnseen ? '优先新题' : '随机出题',
-    limit,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  return [c.mode === 'mixed' ? '混合' : c.modules.join('、'), limit].filter(Boolean).join(' · ')
 }

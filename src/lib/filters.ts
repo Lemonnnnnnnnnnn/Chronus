@@ -1,0 +1,60 @@
+import { useCallback, useSyncExternalStore } from 'react'
+import { durationIds } from '../../shared/duration'
+
+/** 筛选格子里的「不限」 */
+export const ALL = 'all'
+
+/**
+ * 格子里的「不限」是选中状态的另一种写法（实际值是空数组）：
+ *   没选任何一项时显示「不限」亮着；这时点具体的一项，就把「不限」换成它；
+ *   已经选了东西时点「不限」，等于清空。
+ */
+export function facet(current: string[]): (next: string[]) => string[] {
+  return (next) => (current.length ? (next.includes(ALL) ? [] : next) : next.filter((x) => x !== ALL))
+}
+
+/** 格子组件里该高亮哪些：没选任何一项时亮着「不限」 */
+export const shown = (current: string[]): string[] => (current.length ? current : [ALL])
+
+/** 列表页侧栏的筛选条件。空数组表示不限 */
+export interface QuestionFilter {
+  modules: string[]
+  categories: string[]
+  /** 解题时长的档位，见 shared/duration.ts */
+  durations: string[]
+  results: string[]
+}
+
+export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], durations: [], results: [] }
+
+/**
+ * 侧栏筛选的缓存：应用运行期间记得每个页面（wrong / starred / history）筛过什么——
+ * 点进一道题的详情、返回来还是上次的样子。本质是临时缓存，不落盘：重启应用回到「不限」。
+ * 模块、大类不归这里管：它们由列表页的路由带着走。
+ */
+const saved = new Map<string, QuestionFilter>()
+const listeners = new Set<() => void>()
+
+const subscribe = (l: () => void): (() => void) => {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
+
+export function useFilter(page: string): [QuestionFilter, (next: QuestionFilter | ((cur: QuestionFilter) => QuestionFilter)) => void] {
+  const filter = useSyncExternalStore(
+    subscribe,
+    () => saved.get(page) ?? EMPTY_FILTER,
+    () => saved.get(page) ?? EMPTY_FILTER,
+  )
+  const set = useCallback((next: QuestionFilter | ((cur: QuestionFilter) => QuestionFilter)) => {
+    const value = typeof next === 'function' ? next(saved.get(page) ?? EMPTY_FILTER) : next
+    saved.set(page, value)
+    for (const l of listeners) l()
+  }, [])
+  return [filter, set]
+}
+
+/** 筛选里的时长档位是否合法（从别处恢复时兜底用） */
+export const isDurationId = (v: string): boolean => (durationIds as readonly string[]).includes(v)

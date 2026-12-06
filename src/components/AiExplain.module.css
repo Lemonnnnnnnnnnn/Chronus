@@ -5,6 +5,131 @@
   border-top: 1px dashed var(--line-strong);
 }
 
+.dialog,
+.dialogLarge {
+  position: fixed;
+  box-sizing: border-box;
+  width: min(680px, calc(100vw - 32px));
+  min-width: min(480px, calc(100vw - 32px));
+  min-height: 360px;
+  max-height: 85dvh;
+  overflow: auto;
+  padding: 20px 24px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 16px 56px rgb(20 18 16 / 24%);
+  resize: both;
+}
+
+.dialogLarge {
+  width: calc(100vw - 32px);
+  height: calc(100dvh - 32px);
+  min-height: 0;
+  max-height: calc(100dvh - 32px);
+  resize: none;
+}
+
+.dialog::backdrop,
+.dialogLarge::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialogHeader strong {
+  margin-right: auto;
+}
+
+.note {
+  display: grid;
+  gap: 8px;
+  padding-block: 12px;
+}
+
+.markdown {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.markdown :global(p),
+.markdown :global(ul),
+.markdown :global(ol),
+.markdown :global(blockquote),
+.markdown :global(pre),
+.markdown :global(table) {
+  margin: 0 0 12px;
+}
+
+.markdown :global(h1),
+.markdown :global(h2),
+.markdown :global(h3) {
+  margin: 18px 0 8px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.markdown :global(ul),
+.markdown :global(ol) {
+  padding-left: 24px;
+}
+
+.markdown :global(code) {
+  padding: 1px 4px;
+  background: var(--tint);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.markdown :global(pre) {
+  overflow-x: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--tint);
+}
+
+.markdown :global(pre code) {
+  padding: 0;
+  background: none;
+}
+
+.markdown :global(blockquote) {
+  padding-left: 12px;
+  border-left: 2px solid var(--blue);
+  color: var(--ink-3);
+}
+
+.markdown :global(a) {
+  color: var(--blue-ink);
+}
+
+.markdown :global(table) {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.markdown :global(th),
+.markdown :global(td) {
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  text-align: left;
+}
+
+@media (max-width: 520px) {
+  .dialog,
+  .dialogLarge {
+    padding: 16px;
+    resize: none;
+  }
+}
+
 .head,
 .trigger {
   display: flex;
@@ -228,4 +353,115 @@
     padding-left: 0;
     margin-left: 0;
   }
+}
+
+/* ---------- 自由提问：问/答各占一行，「问」是朱砂、「答」是制图蓝 ---------- */
+.ask {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.askForm {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.askInput {
+  flex: 1;
+  height: 36px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.askInput::placeholder {
+  color: var(--ink-3);
+}
+
+.askInput:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.askEntry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--line);
+}
+
+.askQ,
+.askA {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.askQ {
+  color: var(--ink);
+}
+
+.askA {
+  color: var(--ink-2);
+}
+
+.askA > span:last-child {
+  white-space: pre-wrap;
+}
+
+.askTag {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.tagQ {
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+
+.tagA {
+  border: 1px solid var(--blue);
+  color: var(--blue);
+}
+
+.tagErr {
+  border: 1px solid var(--bad);
+  color: var(--bad);
+}
+
+.askLoading {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.askErr {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--bad);
+  font-size: 13px;
+  line-height: 1.6;
 }

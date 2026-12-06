@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { row } from '../db'
+import { htmlToText } from '../ai/html'
 import { revealQuestion } from '../reveal'
 import type { ApiDeps } from './index'
 
@@ -35,6 +36,17 @@ export function findQuestion(deps: ApiDeps, qid: string): PublicRow | null {
 
 /** 题目内容：提交之前能看到的，不含答案和解析 */
 export function registerQuestions(api: Hono, deps: ApiDeps): void {
+  api.get('/questions/stems', (c) => {
+    // 要放在 /questions/:qid 前面注册
+    const qids = [...new Set((c.req.queries('qids') ?? []).filter(Boolean))].slice(0, 100)
+    const stems: Record<string, string> = {}
+    for (const qid of qids) {
+      const r = findQuestion(deps, qid)
+      if (r) stems[qid] = htmlToText(r.stem).text
+    }
+    return c.json({ stems })
+  })
+
   api.get('/questions/:qid', (c) => {
     const r = findQuestion(deps, c.req.param('qid'))
     if (!r) return c.json({ error: 'not_found' }, 404)

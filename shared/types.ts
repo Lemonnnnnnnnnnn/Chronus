@@ -1,3 +1,8 @@
+import type { ReasoningEffort } from './effort'
+
+/** 思考深度：模型回答前想多久，各档的名字见 shared/effort.ts */
+export type { ReasoningEffort }
+
 export type Subject = 'xingce' | 'shenlun'
 
 /** 作答方式：选择后确认（默认）/ 点击即提交 */
@@ -31,6 +36,14 @@ export interface Health {
   bank: Record<Subject, BankStatus | null>
 }
 
+/** 题库里的一套真题（卷名 + 年份 + 地区 + 可作答题数） */
+export interface PaperInfo {
+  paper: string
+  region: string
+  year: number
+  questions: number
+}
+
 /** 首页选题要用的题库概览 */
 export interface BankCategory {
   category: string
@@ -62,13 +75,26 @@ export interface BankInfo {
 }
 
 export interface SessionScope {
-  /** 空 = 全部模块 */
+  /** 空 = 全部模块（单选） */
   modules?: string[]
-  /** 在模块范围内再按大类收窄 */
+  /** 在模块范围内再按大类收窄（单选） */
   categories?: string[]
   years?: number[]
   regions?: string[]
-  preferUnseen: boolean
+  /**
+   * 模拟卷：一套真题按卷面顺序整卷练习。设了它，模块/大类/年份/地区都不参与。
+   */
+  paper?: string
+  /**
+   * book = 收藏 ∪ 错题本（默认练习池里的旧题）；wrong = 错题本；starred = 收藏。
+   * 不填是默认的练习池：没做过的题 + 这些收录的题；标了「不再练习」的题怎么都不出。
+   */
+  source?: 'book' | 'wrong' | 'starred'
+  /**
+   * 旧版本存的「优先没做过的题 / 完全随机」开关。练习池现在是固定的，这个字段不再生效，
+   * 留着只是为了能读旧会话的记录。
+   */
+  preferUnseen?: boolean
 }
 
 export interface SessionLimit {
@@ -111,6 +137,85 @@ export interface AttemptView {
   timeMs: number
   timedOut: boolean
   answeredAt: number
+}
+
+/** 作答记录列表里的一条：哪次会话里的哪道题、答得怎么样 */
+export interface AttemptRecord {
+  id: string
+  qid: string
+  sessionId: string
+  /** 这道题在会话里排第几（从 1 数），回看时放进地址 */
+  position: number
+  seq: number
+  module: string
+  category: string
+  result: AttemptResult
+  timeMs: number
+  timedOut: boolean
+  answeredAt: number
+}
+
+/** 范围内某次作答的查询条件。modules / categories / durations 是「或」的关系（多选），几组之间是「且」 */
+export interface AttemptFilter {
+  modules?: string[]
+  categories?: string[]
+  /** 解题时长的档位，见 shared/duration.ts */
+  durations?: string[]
+  results?: AttemptResult[]
+  limit: number
+  offset: number
+}
+
+/** 作答记录统计里的一行：某个模块（或大类）的作答情况 */
+export interface AttemptStat {
+  module: string
+  category: string
+  answered: number
+  correct: number
+  /** 平均每题用时（毫秒），不含超时的；没有有效记录时为 null */
+  avgMs: number | null
+}
+
+export interface AttemptPage {
+  attempts: AttemptRecord[]
+  /** 同样的条件下总共多少条 */
+  total: number
+  /** 同样的条件下按模块、大类汇总，进页面的第一层统计用 */
+  byModule: AttemptStat[]
+}
+
+/** 同一筛选下，某次作答的前一条和后一条（列表页进入题目后沿列表浏览用） */
+export interface AttemptNeighbors {
+  prev: AttemptRecord | null
+  next: AttemptRecord | null
+}
+
+/** 一道题的标记：收藏、在错题本里、不再练习。收藏是手动点的；错题本是做错过、且没被移出 */
+export interface BookMark {
+  qid: string
+  starred: boolean
+  inWrongBook: boolean
+  /** 不再练习：怎么组卷都不出 */
+  retired: boolean
+}
+
+/** 列表里的一道题：收藏页和错题本共用，标记都在，页面按需取 */
+export interface BookQuestion {
+  qid: string
+  module: string
+  category: string
+  starred: boolean
+  inWrongBook: boolean
+  retired: boolean
+  /** 一共作答几次、其中答对几次、答错几次 */
+  attempts: number
+  correct: number
+  wrongs: number
+  /** 有效用时（不含超时）的合计和条数；按模块、大类汇总时用它们算平均 */
+  timeMs: number
+  timed: number
+  /** 最近一次作答；收藏了但还没答过的是 null */
+  last: AttemptRecord | null
 }
 
 export interface SessionDetail {
@@ -182,7 +287,7 @@ export interface AttemptOutcome extends QuestionResult {
 export interface CreateSessionBody {
   subject: Subject
   mode: SessionMode
-  /** 不传的字段表示不限；preferUnseen 默认为 true */
+  /** 不传的字段表示不限 */
   scope?: Partial<SessionScope>
   count: number
   limit?: Partial<SessionLimit>
@@ -253,9 +358,73 @@ export interface Overview {
 }
 
 export interface AiSettings {
+  effort: ReasoningEffort
   configured: boolean
   /** 已保存密钥的末四位，用来确认存的是哪一把 */
   hint: string | null
+  /** OpenAI 兼容接口的基地址（不含 /chat/completions） */
+  baseUrl: string
+  /** 手动指定的模型；不填就用各任务自带的 */
+  model: string | null
+}
+
+/** 一个模型认哪几档思考深度 */
+export interface ModelEfforts {
+  model: string
+  /** 由浅到深。空数组表示这个模型不能调思考深度 */
+  efforts: ReasoningEffort[]
+  /**
+   * known：内置的服务商规则里查到了
+   * provider：服务商的模型列表里自带的说明
+   * unknown：都没查到，按通用的三档给
+   */
+  source: 'known' | 'provider' | 'unknown'
+}
+
+export interface AiConversationMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: number
+}
+
+export interface AiConversation {
+  id: string
+  practiceSessionId: string
+  qid: string
+  messages: AiConversationMessage[]
+}
+
+export interface QuestionNote {
+  qid: string
+  text: string
+  updatedAt: number
+}
+
+// ---------- 划词批注 ----------
+
+/** 批注可用的颜色（浅色/深色两套底色见 tokens.css 的 --hl-*） */
+export const ANNOTATION_COLORS = ['yellow', 'green', 'blue', 'rose', 'purple'] as const
+
+export type AnnotationColor = (typeof ANNOTATION_COLORS)[number]
+
+/** 批注挂在题库内容的哪一段：解析、题干、材料（选项是作答按钮，不做） */
+export type AnnotationField = 'analysis' | 'stem' | 'material'
+
+/**
+ * 一条批注。锚定用「原文 + 前后文」：重新渲染时在正文里找 quote（prefix/suffix 用来消歧义），
+ * 不依赖 DOM 结构，题库内容变了找不到就当失效。
+ */
+export interface Annotation {
+  id: string
+  qid: string
+  field: AnnotationField
+  quote: string
+  prefix: string
+  suffix: string
+  color: AnnotationColor
+  note: string
+  updatedAt: number
 }
 
 export interface SettingsInfo {

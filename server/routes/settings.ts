@@ -1,24 +1,15 @@
 import type { Hono } from 'hono'
-import { z } from 'zod'
-import { ZHIPU_KEY_NAME } from '../ai/service'
+import { AI_KEY_NAME } from '../ai/service'
 import type { AiSettings, SettingsInfo } from '../../shared/types'
+import { applyAiConfig, getAiConfig } from '../settings'
 import type { ApiDeps } from './index'
 
-// 智谱 API Key 的形态：字母、数字、点、下划线、短横线
-const SaveKey = z.object({
-  key: z
-    .string()
-    .trim()
-    .min(16, 'Key 看起来不完整')
-    .max(256, 'Key 太长了')
-    .regex(/^[\w.-]+$/, 'Key 里只能有字母、数字和 . _ -'),
-})
-
-/** GET /api/settings、PUT|DELETE /api/settings/ai-key —— 密钥存在系统钥匙串里，接口只回「存没存、末四位」 */
+/** GET /api/settings、PUT /api/settings/ai、DELETE /api/settings/ai-key —— 密钥只回「存没存、末四位」 */
 export function registerSettings(api: Hono, deps: ApiDeps): void {
   const ai = async (): Promise<AiSettings> => {
-    const key = await deps.secrets.get(ZHIPU_KEY_NAME)
-    return { configured: !!key, hint: key ? `····${key.slice(-4)}` : null }
+    const key = await deps.secrets.get(AI_KEY_NAME)
+    const cfg = getAiConfig(deps.db)
+    return { configured: !!key, hint: key ? `····${key.slice(-4)}` : null, baseUrl: cfg.baseUrl, model: cfg.model, effort: cfg.effort }
   }
 
   api.get('/settings', async (c) => {
@@ -26,15 +17,14 @@ export function registerSettings(api: Hono, deps: ApiDeps): void {
     return c.json(info)
   })
 
-  api.put('/settings/ai-key', async (c) => {
-    const parsed = SaveKey.safeParse(await c.req.json().catch(() => ({})))
-    if (!parsed.success) return c.json({ error: 'invalid_key', message: parsed.error.issues[0]?.message }, 400)
-    await deps.secrets.set(ZHIPU_KEY_NAME, parsed.data.key)
+  api.put('/settings/ai', async (c) => {
+    const r = await applyAiConfig(deps, await c.req.json().catch(() => ({})))
+    if (!r.ok) return c.json({ error: r.error, message: r.message }, 400)
     return c.json({ ai: await ai() })
   })
 
   api.delete('/settings/ai-key', async (c) => {
-    await deps.secrets.delete(ZHIPU_KEY_NAME)
+    await deps.secrets.delete(AI_KEY_NAME)
     return c.json({ ai: await ai() })
   })
 }

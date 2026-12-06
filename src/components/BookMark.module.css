@@ -1,0 +1,41 @@
+/* 收录 / 不再练习：题目栏右上角的两个安静开关。选中时才用朱砂色 */
+.group {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  align-items: center;
+}
+
+.mark {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.mark:hover:not(:disabled) {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.mark:disabled {
+  opacity: 0.5;
+}
+
+.on,
+.on:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+/* 题目栏窄的时候（回看时题目区只占三分之一）只留图标；说明在悬停提示里 */
+@container (max-width: 460px) {
+  .text {
+    display: none;
+  }
+}

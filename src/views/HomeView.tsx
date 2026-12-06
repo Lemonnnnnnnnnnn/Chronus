@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Dices, Play, SlidersHorizontal } from 'lucide-react'
 import type { LimitKind } from '../../shared/types'
-import type { BankInfo, Overview, Session, SessionDetail } from '../../shared/types'
+import type { AttemptRecord, BankInfo, Overview, Session, SessionDetail } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
+import QuestionRow from '../components/QuestionRow'
 import { api } from '../lib/api'
 import {
   COUNTS,
@@ -21,25 +23,20 @@ import {
   type SessionConfig,
 } from '../lib/config'
 import { describeError } from '../lib/errors'
+import { ALL, facet, shown } from '../lib/filters'
 import { formatAgo, formatCount, formatPercent, limitText } from '../lib/format'
 import { useHashPath } from '../lib/router'
+import { useStems } from '../lib/stems'
+import listStyles from '../components/QuestionList.module.css'
 import styles from './HomeView.module.css'
 
-/** 年份、地区格子里的「不限」 */
-const ALL = 'all'
+/** 首页列几条最近作答的题 */
+const RECENT = 8
 
-const MODES = [
-  { value: 'mixed', label: '混合练习', desc: '各模块的题混在一起，比例和题库一致' },
-  { value: 'targeted', label: '定向练习', desc: '只练选定的模块，可以再收窄到大类' },
-] as const
-
-/**
- * 格子里的「不限」是选中状态的另一种写法（实际值是空数组）：
- *   没选任何一项时显示「不限」亮着；这时点具体的一项，就把「不限」换成它；
- *   已经选了东西时点「不限」，等于清空。
- */
-function facet(current: string[]): (next: string[]) => string[] {
-  return (next) => (current.length ? (next.includes(ALL) ? [] : next) : next.filter((x) => x !== ALL))
+/** 接口报的数：范围内一共几题，其中练习池里没做过的几题、习题本里做过的几题 */
+interface MatchInfo {
+  count: number
+  pool: { fresh: number; review: number }
 }
 
 export default function HomeView() {
@@ -47,9 +44,11 @@ export default function HomeView() {
   const [bank, setBank] = useState<BankInfo | null>(null)
   const [bankMissing, setBankMissing] = useState(false)
   const [overview, setOverview] = useState<Overview | null>(null)
+  const [recent, setRecent] = useState<AttemptRecord[] | null>(null)
+  const [recentError, setRecentError] = useState<string | null>(null)
   const [active, setActive] = useState<Session[]>([])
   const [config, setConfig] = useState<SessionConfig>(() => loadConfig())
-  const [match, setMatch] = useState<number | null>(null)
+  const [match, setMatch] = useState<MatchInfo | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -69,19 +68,23 @@ export default function HomeView() {
       },
       (err: unknown) => setError(describeError(err)),
     )
+    api.get<{ attempts: AttemptRecord[] }>(`/api/attempts?limit=${RECENT}`).then(
+      (r) => setRecent(r.attempts),
+      (err: unknown) => setRecentError(describeError(err)),
+    )
     api.get<Overview>('/api/overview').then(setOverview, () => {})
     api.get<{ sessions: Session[] }>('/api/sessions/active').then((r) => setActive(r.sessions), () => {})
   }, [])
 
-  // 范围内有多少题可出。稍等一下再问，免得连续点选时每个中间状态都发请求；只认最后一次的结果
+  // 范围内有多少题、其中练习池里还有几题能出。稍等一下再问，免得连续点选时每个中间状态都发请求；只认最后一次的结果
   const matchSeq = useRef(0)
   useEffect(() => {
     if (!bank) return
     const seq = ++matchSeq.current
     const t = window.setTimeout(() => {
-      api.get<{ count: number }>(`/api/bank/match?${matchQuery(config)}`).then(
+      api.get<MatchInfo>(`/api/bank/match?${matchQuery(config)}`).then(
         (r) => {
-          if (seq === matchSeq.current) setMatch(r.count)
+          if (seq === matchSeq.current) setMatch(r)
         },
         () => {
           if (seq === matchSeq.current) setMatch(null)
@@ -94,15 +97,16 @@ export default function HomeView() {
   const update = (patch: Partial<SessionConfig>) =>
     setConfig((c) => saveConfig(pruneConfig({ ...c, ...patch }, bankRef.current)))
 
-  const start = async () => {
+  /** 开一组题。count 传 1 就是随机一题：范围跟当前筛选走 */
+  const start = async (count?: number) => {
     const b = bankRef.current
     const c = configRef.current
-    if (busyRef.current || !b || (c.mode === 'targeted' && !c.modules.length)) return
+    if (busyRef.current || !b) return
     busyRef.current = true
     setBusy(true)
     setError(null)
     try {
-      const d = await api.post<SessionDetail>('/api/sessions', configBody(pruneConfig(c, b)))
+      const d = await api.post<SessionDetail>('/api/sessions', configBody({ ...pruneConfig(c, b), count: count ?? c.count }))
       navigate(`/practice/${d.session.id}`)
     } catch (err) {
       setError(describeError(err))
@@ -125,21 +129,30 @@ export default function HomeView() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const targeted = config.mode === 'targeted'
   const moduleInfo = bank?.modules.filter((m) => config.modules.includes(m.module)) ?? []
   const categories = moduleInfo.flatMap((m) => m.categories)
-  const yearsShown = config.years.map(String)
   const filterText = describeFilters(config.years, config.regions)
-  const needModule = targeted && !config.modules.length
+  // 练习池 = 没做过的题 + 收藏和错题本里做过的题。这个范围里一道都不剩时开不了新的练习
+  const pool = match ? match.pool.fresh + match.pool.review : null
+  const stems = useStems(recent?.map((a) => a.qid) ?? [])
 
   let readout: ReactNode
   if (bankMissing) readout = '题库还没装好'
-  else if (needModule) readout = '先选至少一个模块'
-  else if (match === 0) readout = <span className={styles.readoutBad}>这个范围里没有可出的题</span>
+  else if (pool === null) readout = '正在数范围内的题…'
+  else if (pool === 0)
+    readout = <span className={styles.readoutBad}>这个范围里的题都出完了：做过的题只有留在收藏、错题本里的才会再出</span>
   else
     readout = (
       <>
-        <b className="num">{match == null ? '…' : formatCount(match)}</b> 题在范围内
+        <b className="num">{formatCount(match?.count ?? 0)}</b> 题在范围内
+        {pool < (match?.count ?? 0) && (
+          <>
+            <span className={styles.readoutDot}>·</span>
+            <span className={pool < config.count ? styles.readoutWarn : undefined}>
+              还能出 <b className="num">{formatCount(pool)}</b> 题
+            </span>
+          </>
+        )}
         <span className={styles.readoutDot}>·</span>
         {describeConfig(config)}
       </>
@@ -149,11 +162,12 @@ export default function HomeView() {
   const total = overview?.total
 
   return (
-    <Sheet>
+    <Sheet className={styles.homeSheet}>
       <TopBar active="home" />
 
       <main className={styles.body}>
-        <section className={styles.today} aria-label="做题概况">
+        <div className={styles.side}>
+        <section className={styles.today + ' card'} aria-label="做题概况">
           <div>
             <p className="label">今天</p>
             <p className={styles.todayLine}>
@@ -184,7 +198,49 @@ export default function HomeView() {
           </dl>
         </section>
 
-        <section className={styles.section} aria-label="出一组题">
+        {active.length > 0 && (
+          <section className={styles.section + ' card'} aria-label="未完成的练习">
+            <h2 className="label">未完成 · {active.length}</h2>
+            <ul className={styles.resumeList}>
+              {active.map((x) => (
+                <li key={x.id}>
+                  <button type="button" className={styles.resume} onClick={() => navigate(`/practice/${x.id}`)}>
+                    <span>
+                      <span className={styles.resumeTitle}>
+                        {describeScope(x)}
+                        <span className={styles.resumeMeta}>
+                          {x.total} 题 · {limitText(x.limit)}
+                        </span>
+                      </span>
+                      <span className={styles.resumeSub}>
+                        {formatAgo(x.startedAt)}开始 · 已答 {x.answered} / {x.total}
+                      </span>
+                    </span>
+                    <span className={styles.resumeGo}>继续 →</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section className={styles.section + ' card'} aria-label="最近答题">
+          <h2 className="label">最近答题</h2>
+          {recentError ? <p role="alert">{recentError}</p> : recent?.length ? (
+            <ul className={`${styles.recentList} ${listStyles.plainList}`}>
+              {recent.map((a) => (
+                <QuestionRow key={a.id} qid={a.qid} attempt={a} stem={stems.get(a.qid)} />
+              ))}
+            </ul>
+          ) : <p className={styles.resumeSub}>{recent ? '还没有答题记录' : '正在加载…'}</p>}
+          {recent?.length ? (
+            <a className={styles.recentAll} href="#/history">
+              全部作答记录 →
+            </a>
+          ) : null}
+        </section>
+        </div>
+
+        <section className={`${styles.section} ${styles.main} card`} aria-label="出一组题">
           <h2 className="label">出一组题</h2>
           {bankMissing && (
             <p className={styles.notice} role="status">
@@ -194,28 +250,11 @@ export default function HomeView() {
               </a>
             </p>
           )}
-          <div className={styles.modes} role="radiogroup" aria-label="练习方式">
-            {MODES.map((m) => (
-              <button
-                key={m.value}
-                type="button"
-                role="radio"
-                aria-checked={config.mode === m.value}
-                className={`${styles.mode} ${config.mode === m.value ? styles.modeOn : ''}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => update({ mode: m.value })}
-              >
-                <span className={styles.modeName}>{m.label}</span>
-                <span className={styles.modeDesc}>{m.desc}</span>
-              </button>
-            ))}
-          </div>
 
           <div className={styles.rows}>
-            {targeted && bank && (
+            {bank && (
               <Row label="模块">
                 <Cells
-                  multi
                   grid
                   min={170}
                   label="模块"
@@ -226,11 +265,10 @@ export default function HomeView() {
               </Row>
             )}
 
-            {targeted && bank && (
+            {bank && (
               <Row label="大类">
                 {moduleInfo.length ? (
                   <Cells
-                    multi
                     grid
                     min={124}
                     label="大类"
@@ -244,6 +282,7 @@ export default function HomeView() {
               </Row>
             )}
 
+            <div className={styles.pair}>
             <Row label="题量">
               <Cells
                 center
@@ -255,7 +294,7 @@ export default function HomeView() {
               />
             </Row>
 
-            <Row label="限时">
+            <Row label="限时" horz>
               <Cells
                 min={96}
                 label="限时方式"
@@ -275,19 +314,8 @@ export default function HomeView() {
                 />
               )}
             </Row>
+            </div>
 
-            <Row label="出题">
-              <Cells
-                min={150}
-                label="出题顺序"
-                value={[config.preferUnseen ? 'new' : 'random']}
-                onChange={([v]) => update({ preferUnseen: v !== 'random' })}
-                options={[
-                  { value: 'new', label: '优先没做过的题' },
-                  { value: 'random', label: '完全随机' },
-                ]}
-              />
-            </Row>
             {bank && (
               <Row label="筛选">
                 <button
@@ -296,7 +324,10 @@ export default function HomeView() {
                   aria-expanded={filtersOpen}
                   onClick={() => setFiltersOpen((o) => !o)}
                 >
-                  <span>{filterText ? <b>{filterText}</b> : '年份、地区不限'}</span>
+                  <span className={styles.filterMain}>
+                    <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden />
+                    {filterText ? <b>{filterText}</b> : '年份、地区不限'}
+                  </span>
                   <span className={styles.filterChevron}>{filtersOpen ? '收起' : '展开'}</span>
                 </button>
                 {filtersOpen && (
@@ -308,8 +339,8 @@ export default function HomeView() {
                         grid
                         min={124}
                         label="年份"
-                        value={yearsShown.length ? yearsShown : [ALL]}
-                        onChange={(next) => update({ years: facet(yearsShown)(next).map(Number) })}
+                        value={shown(config.years.map(String))}
+                        onChange={(next) => update({ years: facet(config.years.map(String))(next).map(Number) })}
                         options={[
                           { value: ALL, label: '不限' },
                           ...bank.years.map((y) => ({
@@ -327,7 +358,7 @@ export default function HomeView() {
                         grid
                         min={124}
                         label="地区"
-                        value={config.regions.length ? config.regions : [ALL]}
+                        value={shown(config.regions)}
                         onChange={(next) => update({ regions: facet(config.regions)(next) })}
                         options={[
                           { value: ALL, label: '不限' },
@@ -339,34 +370,12 @@ export default function HomeView() {
                 )}
               </Row>
             )}
+            <p className={styles.rowNote}>
+              想整套刷真题？去
+              <a href="#/papers"> 整套练习 →</a>
+            </p>
           </div>
         </section>
-
-        {active.length > 0 && (
-          <section className={styles.section} aria-label="未完成的练习">
-            <h2 className="label">未完成 · {active.length}</h2>
-            <ul className={styles.resumeList}>
-              {active.map((s) => (
-                <li key={s.id}>
-                  <button type="button" className={styles.resume} onClick={() => navigate(`/practice/${s.id}`)}>
-                    <span>
-                      <span className={styles.resumeTitle}>
-                        {describeScope(s)}
-                        <span className={styles.resumeMeta}>
-                          {s.total} 题 · {limitText(s.limit)}
-                        </span>
-                      </span>
-                      <span className={styles.resumeSub}>
-                        {formatAgo(s.startedAt)}开始 · 已答 {s.answered} / {s.total}
-                      </span>
-                    </span>
-                    <span className={styles.resumeGo}>继续 →</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </main>
 
       {error && (
@@ -377,24 +386,36 @@ export default function HomeView() {
 
       <footer className={styles.actions}>
         <div className={styles.readout}>{readout}</div>
-        <button
-          type="button"
-          className="btn btn--primary btn--lg"
-          disabled={bankMissing || needModule || match === 0 || busy}
-          onClick={() => void start()}
-        >
-          开始练习
-          <span className={styles.btnCount}>{config.count} 题</span>
-          <kbd>⏎</kbd>
-        </button>
+        <div className={styles.starts}>
+          <button
+            type="button"
+            className="btn btn--lg"
+            disabled={bankMissing || pool === 0 || busy}
+            onClick={() => void start(1)}
+          >
+            <Dices size={15} strokeWidth={1.75} aria-hidden />
+            随机一题
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary btn--lg"
+            disabled={bankMissing || pool === 0 || busy}
+            onClick={() => void start()}
+          >
+            <Play size={15} strokeWidth={1.75} aria-hidden />
+            开始练习
+            <span className={styles.btnCount}>{config.count} 题</span>
+            <kbd>⏎</kbd>
+          </button>
+        </div>
       </footer>
     </Sheet>
   )
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, horz, children }: { label: string; horz?: boolean; children: ReactNode }) {
   return (
-    <div className={styles.row}>
+    <div className={horz ? styles.row + ' ' + styles.rowHorz : styles.row}>
       <span className={styles.rowLabel}>{label}</span>
       <div className={styles.rowBody}>{children}</div>
     </div>

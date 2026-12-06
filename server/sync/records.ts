@@ -18,9 +18,26 @@ export const SYNC_TABLES = {
   ai_cache: 'created_at',
   favorites: 'created_at',
   notes: 'updated_at',
+  annotations: 'updated_at',
 } as const
 
 export type SyncTable = keyof typeof SYNC_TABLES
+
+/**
+ * 每张表的主键列，记录里的 id 就是它。
+ * 多数表是 id；favorites、notes 一题一条，主键是 qid。
+ */
+const SYNC_KEYS: Record<SyncTable, string> = {
+  sessions: 'id',
+  attempts: 'id',
+  ai_cache: 'id',
+  favorites: 'qid',
+  notes: 'qid',
+  annotations: 'id',
+}
+
+/** 每条记录都带着的三个列：主键、更新时间、是否删除 */
+const BASE_COLUMNS = new Set(['updated_at', 'deleted'])
 
 export interface RecordLine {
   t: SyncTable
@@ -29,17 +46,26 @@ export interface RecordLine {
   u: number
   /** deleted */
   d: 0 | 1
-  /** 这张表里除 id / updated_at / deleted 之外的列 */
+  /** 这张表里除主键 / updated_at / deleted 之外的列 */
   c: Record<string, unknown>
 }
 
 type SqlValue = string | number | bigint | Uint8Array | null
 
-const KEY_COLUMNS = new Set(['id', 'updated_at', 'deleted'])
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 const isTable = (v: unknown): v is SyncTable => typeof v === 'string' && Object.hasOwn(SYNC_TABLES, v)
+
+/**
+ * 一条记录的主键。主键是 qid 的表，旧记录的键可能在 c.qid 里：
+ * 早期版本把每张表的主键都当成 id，favorites、notes 写出去的 id 是字符串 "undefined"，真正的键只在 c.qid 里。
+ */
+const keyOf = (table: SyncTable, line: Record<string, unknown>): unknown => {
+  if (SYNC_KEYS[table] === 'id') return line.id
+  const column = isRecord(line.c) ? line.c.qid : undefined
+  if (typeof column === 'string' && column) return column
+  return line.id === 'undefined' ? undefined : line.id
+}
 
 /** 一行文本也不超过几百字节，坏行直接跳过，不让一条坏记录拖垮整次同步 */
 export function parseLines(text: string): RecordLine[] {
@@ -52,8 +78,10 @@ export function parseLines(text: string): RecordLine[] {
     } catch {
       continue
     }
-    if (!isRecord(v) || !isTable(v.t) || typeof v.id !== 'string' || typeof v.u !== 'number' || !Number.isFinite(v.u)) continue
-    out.push({ t: v.t, id: v.id, u: v.u, d: v.d === 1 ? 1 : 0, c: isRecord(v.c) ? v.c : {} })
+    if (!isRecord(v) || !isTable(v.t) || typeof v.u !== 'number' || !Number.isFinite(v.u)) continue
+    const id = keyOf(v.t, v)
+    if (typeof id !== 'string' || !id) continue
+    out.push({ t: v.t, id, u: v.u, d: v.d === 1 ? 1 : 0, c: isRecord(v.c) ? v.c : {} })
   }
   return out
 }
@@ -76,11 +104,12 @@ export function pendingLines(db: DatabaseSync, since: number): RecordLine[] {
   for (const table of Object.keys(SYNC_TABLES) as SyncTable[]) {
     const columns = tableColumns(db, table)
     if (!columns) continue
+    const key = SYNC_KEYS[table]
     const rows = db.prepare(`SELECT * FROM "${table}" WHERE updated_at > ?`).all(since) as Record<string, unknown>[]
     for (const row of rows) {
       const c: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(row)) if (!KEY_COLUMNS.has(k)) c[k] = v
-      out.push({ t: table, id: String(row.id), u: Number(row.updated_at), d: row.deleted === 1 ? 1 : 0, c })
+      for (const [k, v] of Object.entries(row)) if (k !== key && !BASE_COLUMNS.has(k)) c[k] = v
+      out.push({ t: table, id: String(row[key]), u: Number(row.updated_at), d: row.deleted === 1 ? 1 : 0, c })
     }
   }
   return out
@@ -111,7 +140,8 @@ export function applyLines(
     for (const line of lines) {
       const columns = tableColumns(db, line.t)
       if (!columns) continue
-      const local = db.prepare(`SELECT * FROM "${line.t}" WHERE id = ?`).get(line.id) as Record<string, unknown> | undefined
+      const key = SYNC_KEYS[line.t]
+      const local = db.prepare(`SELECT * FROM "${line.t}" WHERE "${key}" = ?`).get(line.id) as Record<string, unknown> | undefined
       // u 相等时也保留本地：同一条记录两边一样，没必要来回覆盖
       if (local && Number(local.updated_at) >= line.u) continue
 
@@ -126,9 +156,9 @@ export function applyLines(
         for (const name of missing) c[name] = local[name]
       }
 
-      const names = ['id', 'updated_at', 'deleted', ...columns.all.filter((name) => name in c)]
+      const names = [key, ...BASE_COLUMNS, ...columns.all.filter((name) => name !== key && name in c)]
       const value = (name: string): SqlValue =>
-        name === 'id' ? line.id : name === 'updated_at' ? line.u : name === 'deleted' ? line.d : toParam(c[name])
+        name === key ? line.id : name === 'updated_at' ? line.u : name === 'deleted' ? line.d : toParam(c[name])
       try {
         db.prepare(
           `INSERT OR REPLACE INTO "${line.t}" (${names.map((n) => `"${n}"`).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
@@ -171,7 +201,7 @@ function toParam(v: unknown): SqlValue {
 
 interface ColumnInfo {
   all: string[]
-  /** 不允许为空、又没有默认值的列（id / updated_at / deleted 除外，它们总是带着） */
+  /** 不允许为空、又没有默认值的列（主键 / updated_at / deleted 除外，它们总是带着） */
   required: string[]
 }
 
@@ -189,7 +219,7 @@ export function tableColumns(db: DatabaseSync, table: SyncTable): ColumnInfo | n
     ? {
         all: info.map((c) => c.name),
         required: info
-          .filter((c) => c.notnull && c.dflt_value === null && !KEY_COLUMNS.has(c.name))
+          .filter((c) => c.notnull && c.dflt_value === null && c.name !== SYNC_KEYS[table] && !BASE_COLUMNS.has(c.name))
           .map((c) => c.name),
       }
     : null

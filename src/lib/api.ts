@@ -50,6 +50,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return parsed as T
 }
 
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const b = await bootstrap()
+  const headers = new Headers(init.headers)
+  if (b.token) headers.set('x-chronus-token', b.token)
+  const rawUrl = input instanceof Request ? input.url : String(input)
+  const url = b.baseUrl && rawUrl.startsWith('/') ? `${b.baseUrl}${rawUrl}` : rawUrl
+  return fetch(url, { ...init, headers })
+}
+
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),

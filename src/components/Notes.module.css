@@ -33,10 +33,13 @@
 }
 
 .head .label {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .teaser {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--ink-3);
   font-size: 14px;

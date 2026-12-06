@@ -137,7 +137,7 @@ async function boot(): Promise<void> {
     token,
     staticDir: devUrl ? null : path.resolve(here, '..', 'dist'),
     secrets: createKeychainSecretStore(path.join(dataDir, 'secrets.json')),
-    // net.fetch 走系统代理（同步题库、调用智谱都要出网）
+    // net.fetch 走系统代理（同步题库、调用 AI 服务都要出网）
     fetchImpl: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
     devOrigins: devUrl ? [devUrl] : undefined,
   })

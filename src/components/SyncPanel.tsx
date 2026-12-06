@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Download, KeyRound, Link2Off, RefreshCw, RotateCcw } from 'lucide-react'
 import type { BankJob, BankState, SyncStatus } from '../../shared/types'
 import { ApiError, api } from '../lib/api'
 import { describeError } from '../lib/errors'
@@ -215,6 +216,7 @@ export default function SyncPanel({ onBankChange }: { onBankChange?: () => void 
           </div>
           <div className={styles.actions}>
             <button type="button" className="btn btn--sm" disabled={status.busy} onClick={() => void runNow()}>
+              <RefreshCw size={13} strokeWidth={1.75} aria-hidden />
               {status.busy ? '正在同步…' : '立即同步'}
             </button>
             <span className={styles.actionsRow}>
@@ -226,9 +228,11 @@ export default function SyncPanel({ onBankChange }: { onBankChange?: () => void 
                   setMessage(null)
                 }}
               >
+                <KeyRound size={13} strokeWidth={1.75} aria-hidden />
                 更换令牌
               </button>
               <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void disconnect()}>
+                <Link2Off size={13} strokeWidth={1.75} aria-hidden />
                 断开
               </button>
             </span>
@@ -309,6 +313,7 @@ function BankRow({ bank, job, onInstall }: { bank: BankState; job: BankJob | nul
       <span className={styles.bankAction}>
         {canInstall && (
           <button type="button" className="btn btn--sm" onClick={onInstall}>
+            {failed ? <RotateCcw size={13} strokeWidth={1.75} aria-hidden /> : <Download size={13} strokeWidth={1.75} aria-hidden />}
             {bank.installed ? '更新' : failed ? '重试' : '安装题库'}
           </button>
         )}

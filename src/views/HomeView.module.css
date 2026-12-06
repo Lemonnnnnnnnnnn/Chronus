@@ -1,67 +1,97 @@
+/* 首页两栏各自贴住上下沿、在栏内滚动。纸面的高度定成视口高，中间那一排才是确定的「剩下的一截」；
+   别的页面内容有多长纸面就有多长，整页滚。收掉外层的 flex 伸缩，height 才说得算 */
+.homeSheet {
+  flex: none;
+  height: 100vh;
+}
+
 .body {
   flex: 1;
-  padding: 40px var(--pad-x) 56px;
-}
-
-/* ---------- 今天：左边一个大数字，右边两行小计 ---------- */
-.today {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 24px;
-  align-items: end;
-  padding-bottom: 28px;
-  border-bottom: 1px solid var(--line-strong);
-}
-
-.todayLine {
-  display: flex;
+  grid-template-columns: 400px minmax(0, 1fr);
+  /* 这一排的高度就是 header 和 footer 之间剩下的那一截：两栏都贴住上下沿，各自在里面滚 */
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
-  align-items: baseline;
-  margin-top: 10px;
+  align-items: stretch;
+  padding: 16px 0;
+  min-height: 0;
 }
 
-.todayNum {
-  color: var(--ink);
-  font-size: 64px;
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -0.03em;
-}
-
-.todayText {
-  color: var(--ink-2);
-  font-size: 15px;
-}
-
-.todayText b {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.todaySide {
+/* 左区：今天一张卡，未完成一张卡（有才出现），各自贴住 header / footer */
+.side {
   display: grid;
-  grid-template-columns: auto auto;
-  gap: 0 32px;
-  margin: 0;
-  padding-left: 32px;
-  border-left: 1px solid var(--line);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
 }
 
-.todaySide dt {
-  color: var(--ink-3);
+.today {
+  padding: 20px 24px 24px;
+}
+
+.side .todayLine {
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+
+.side .todayText {
+  line-height: 1.5;
+}
+
+.side .todayNum {
+  font-size: 44px;
+}
+
+.side .todaySide {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  border-left: 0;
+}
+
+.side .todaySide div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.side .todaySide dt {
   font-size: 12px;
   letter-spacing: 0.12em;
 }
 
-.todaySide dd {
-  margin: 4px 0 0;
-  color: var(--ink);
-  font-size: 15px;
+/* 未完成卡：占满左区剩下的高度，列表自己滚 */
+.side > .section {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 0;
+  padding: 16px 24px;
+}
+
+.side > .section > :global(.label) {
+  margin-bottom: 8px;
+}
+
+.side .resumeList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* ---------- 出题设置 ---------- */
 .section {
-  margin-top: 40px;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* 没装题库时的一行提示，压在出题表单最上面 */
@@ -89,6 +119,19 @@
 .noticeLink:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.main > :global(.label) {
+  margin-bottom: 0;
 }
 
 .section > :global(.label) {
@@ -145,7 +188,29 @@
 
 /* 设置行：左边一列小标签，右边内容；中间一道竖发丝线 */
 .rows {
-  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+
+/* 一行放两组成对的小行：题量 | 出题 */
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 32px;
+  align-items: start;
+}
+
+.rowHorz .rowBody {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding-left: 16px;
+}
+
+/* 横排行里的格子撑满剩余宽度，不留悬空的边框线 */
+.rowHorz .cells {
+  flex: 1 1 auto;
 }
 
 .row {
@@ -182,11 +247,77 @@
   line-height: 40px;
 }
 
+/* 筛选行：摘要按钮占满，右边一个单选/多选的小图标开关 */
+.filterHead {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.filterHead .filterToggle {
+  flex: 1;
+  min-width: 0;
+}
+
+.filterMode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  min-height: 40px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.filterMode:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+
+.filterModeOn,
+.filterModeOn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 想整套刷真题的入口：跟着最后一行筛选走 */
+.rows .rowNote {
+  min-height: 40px;
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 40px;
+}
+
+.rows .rowNote a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.rows .rowNote a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* 筛选：平时只显示一行摘要，点开才出现年份和地区 */
+.filterMain {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.filterMain svg {
+  color: var(--ink-3);
+}
+
 .filterToggle {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   width: 100%;
+  color: var(--ink-2);
   min-height: 40px;
   padding: 8px 2px;
   border: 0;
@@ -293,6 +424,7 @@
   background: none;
   color: var(--ink);
   text-align: left;
+  text-decoration: none;
 }
 
 .resume:hover {
@@ -347,7 +479,8 @@
   gap: 16px;
   align-items: center;
   min-height: 72px;
-  padding: 0 40px 0 var(--pad-x);
+  margin: 0 -16px;
+  padding: 0 32px;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -369,6 +502,32 @@
 
 .readoutBad {
   color: var(--bad);
+}
+
+/* 练习池里的题不够这一组的题量：提一句，用的是朱砂色 */
+.readoutWarn {
+  color: var(--accent);
+}
+
+/* 最近答题：共用的题目行，在卡片里自己滚；卡片底下一条去完整列表的入口 */
+.recentList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.recentAll {
+  display: block;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.recentAll:hover {
+  color: var(--accent);
 }
 
 .btnCount {
@@ -398,5 +557,108 @@
     justify-content: start;
     padding-left: 0;
     border-left: 0;
+  }
+}
+
+/* ---------- 两栏：左边今天+未完成（窄列贴边），右边出题表单 ---------- */
+.columns {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  align-items: stretch;
+}
+
+/* 左区和右区之间一道竖向发丝线：这是沉浸式下的分区方式 */
+.side {
+  /* 分区线比网格的线重一档，才不会混进纸格子里 */
+  border-right: 1px solid var(--line-strong);
+}
+
+.main {
+  padding-left: 40px;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0 40px 24px 0;
+}
+
+/* 窄列里的「今天」：数字小一号，累计/连续改成上下两行 */
+.side .today {
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.side .todayNum {
+  font-size: 44px;
+}
+
+.side .todaySide {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 14px;
+  padding: 0;
+  border-left: 0;
+}
+
+.side .todaySide div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.side .todaySide dt {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+}
+
+/* 左栏小标题下的列表更紧凑 */
+.side .resumeList {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* 底栏的两个出发按钮 */
+.starts {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .columns {
+    grid-template-columns: 1fr;
+    gap: 40px;
+  }
+}
+
+/* 窄列里数字独占一行，说明文字跟在下面 */
+.side .todayLine {
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+
+.side .todayText {
+  line-height: 1.5;
+}
+
+@media (max-width: 1180px) {
+  .homeSheet {
+    height: auto;
+  }
+
+  .body {
+    grid-template-columns: 1fr;
+    /* 上下叠放时两栏各占自然高度，页面整体滚 */
+    grid-template-rows: none;
+  }
+
+  .pair {
+    column-gap: 24px;
   }
 }

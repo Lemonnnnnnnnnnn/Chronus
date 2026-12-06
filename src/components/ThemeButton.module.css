@@ -1,0 +1,17 @@
+.theme {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+}
+
+.theme:hover {
+  background: var(--tint);
+  color: var(--ink);
+}

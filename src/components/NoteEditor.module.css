@@ -1,0 +1,104 @@
+/*
+ * Milkdown Crepe 编辑器的 Chronus 皮肤。
+ * Crepe 自带的 frame/nord 主题与「制图纸」风格不搭，所以只引它的结构样式（common/style.css），
+ * 颜色/字体变量全部映射到设计 token —— 深色模式由 token 自动跟随，不需要单独写暗色覆盖。
+ */
+.editor {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  min-height: 96px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.editor :global(.milkdown) {
+  --crepe-base-font-size: 14px;
+  --crepe-font-default: var(--font-sans);
+  --crepe-font-title: var(--font-sans);
+  --crepe-font-code: var(--font-mono);
+
+  --crepe-color-background: var(--surface);
+  --crepe-color-on-background: var(--ink);
+  --crepe-color-surface: var(--surface);
+  --crepe-color-surface-low: var(--tint);
+  --crepe-color-on-surface: var(--ink);
+  --crepe-color-on-surface-variant: var(--ink-2);
+  --crepe-color-outline: var(--line-strong);
+  --crepe-color-primary: var(--accent);
+  --crepe-color-secondary: var(--accent-soft);
+  --crepe-color-on-secondary: var(--ink);
+  --crepe-color-selected: var(--selection);
+  --crepe-color-hover: var(--tint);
+  --crepe-color-inline-code: var(--accent);
+  --crepe-color-error: var(--bad);
+  --crepe-color-inline-area: var(--line);
+  --crepe-color-inverse: var(--ink);
+  --crepe-color-on-inverse: var(--paper);
+}
+
+/* 正文区：贴住边框，字号行距跟笔记区原来的 textarea 一致 */
+.editor :global(.milkdown .editor) {
+  padding: 8px 10px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.75;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+/* 标题紧凑些，别在笔记框里撑出文档排版的大空隙 */
+.editor :global(.milkdown h1) {
+  font-size: 1.25em;
+  margin: 0.5em 0 0.25em;
+}
+
+.editor :global(.milkdown h2) {
+  font-size: 1.1em;
+  margin: 0.5em 0 0.25em;
+}
+
+.editor :global(.milkdown h3),
+.editor :global(.milkdown h4) {
+  font-size: 1em;
+  margin: 0.4em 0 0.2em;
+}
+
+.editor :global(.milkdown p) {
+  margin: 0.25em 0;
+}
+
+.editor :global(.milkdown ul),
+.editor :global(.milkdown ol) {
+  margin: 0.25em 0;
+  padding-left: 1.4em;
+}
+
+.editor :global(.milkdown blockquote) {
+  margin: 0.4em 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--ink-2);
+}
+
+.editor :global(.milkdown hr) {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 0.6em 0;
+}
+
+.editor :global(.milkdown code) {
+  background: var(--tint);
+  padding: 1px 4px;
+}
+
+/* 选区高亮用朱砂底，替代 Crepe 默认的 Material 蓝 */
+.editor :global(.milkdown .ProseMirror-selectednode),
+.editor :global(.milkdown ::selection) {
+  background: var(--selection);
+}
+
+/* 公式是正文不是可点击态，墨色；编辑器 UI（选中、工具条）仍走朱砂 */
+.editor :global(.milkdown span[data-type='math_inline']),
+.editor :global(.milkdown .milkdown-latex-inline-edit) {
+  color: var(--ink);
+}

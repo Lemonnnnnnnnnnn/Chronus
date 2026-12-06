@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { Group, Panel, Separator, type Layout } from 'react-resizable-panels'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Pause, Play } from 'lucide-react'
 import type {
+  AttemptNeighbors,
   AttemptOutcome,
   CreateSessionBody,
   QuestionPublic,
@@ -10,8 +13,14 @@ import Sheet from '../components/Sheet'
 import OptionList, { type AnswerPhase } from '../components/OptionList'
 import RichText from '../components/RichText'
 import Ruler, { type TickState } from '../components/Ruler'
+import QuestionNote from '../components/QuestionNote'
 import Notes from '../components/Notes'
 import AiExplain from '../components/AiExplain'
+import BookMarkButtons, { useBookMark } from '../components/BookMark'
+import ThemeButton from '../components/ThemeButton'
+import { type AnnotationDraft } from '../components/RichText'
+import { useAnnotations } from '../lib/annotations'
+import type { AnnotationField } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { formatClock, formatDuration, paceText } from '../lib/format'
@@ -32,15 +41,30 @@ async function cached<T>(cache: Map<string, T>, key: string, load: () => Promise
   return value
 }
 
-type Phase = AnswerPhase | 'loading' | 'ended'
+type Phase = AnswerPhase | 'loading' | 'submitted' | 'ended'
+
+function loadPanelLayout(id: string, fallback: Layout): Layout {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`chronus.panels.${id}`) ?? 'null') as unknown
+    if (!saved || typeof saved !== 'object') return fallback
+    const layout = saved as Record<string, unknown>
+    const values = Object.entries(fallback).map(([panelId]) => layout[panelId])
+    if (values.some((value) => typeof value !== 'number' || value <= 0)) return fallback
+    const total = values.reduce<number>((sum, value) => sum + Number(value), 0)
+    return Math.abs(total - 100) < 1 ? layout as Layout : fallback
+  } catch {
+    return fallback
+  }
+}
 
 /**
  * 答题页。一道题的生命周期：
- *   loading（取题目）→ answering（选择，可限时）→ submitting → revealed（看解析）→ 下一题
- * 已经答过的题直接进入 revealed，可以来回翻看。
+ * 作答时提交后进入已提交状态，结束后回看已作答题目的解析。
  * seq 是地址里带的题号（#/practice/<id>/<题号>）：从这一题开始回看，翻页也走地址。
+ * ctx 是从哪个列表进来的（?from=wrong|starred|history&…）：回看时「下一题」「回看」沿着这个列表走，
+ * 走到头回列表，而不是原来那组题的下一题。
  */
-export default function PracticeView({ id, seq }: { id: string; seq?: number }) {
+export default function PracticeView({ id, seq, ctx }: { id: string; seq?: number; ctx?: string }) {
   const [, navigate] = useHashPath()
   const [prefs] = usePrefs()
   const [detail, setDetail] = useState<SessionDetail | null>(null)
@@ -50,12 +74,37 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
   const [phase, setPhase] = useState<Phase>('loading')
   const [selection, setSelection] = useState<string[]>([])
   const [reveal, setReveal] = useState<QuestionResult | null>(null)
-  const [moduleAvgMs, setModuleAvgMs] = useState<number | null>(null)
   const [frozenMs, setFrozenMs] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [confirmExit, setConfirmExit] = useState(false)
   const [summary, setSummary] = useState(false)
+  const [finishing, setFinishing] = useState(false)
   const [materialOpen, setMaterialOpen] = useState(true)
+  // 答题暂停：计时冻结、内容盖住
+  const [paused, setPaused] = useState(false)
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 900px)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 900px)')
+    const update = () => setWide(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  const optionsRef = useRef<HTMLDivElement>(null)
+  const pausedRef = useRef(false)
+  pausedRef.current = paused
+
+  /** 暂停：把已流逝的时间折进累计，停表。恢复时从这一刻重新起表 */
+  const pause = (): void => {
+    if (phaseRef.current !== 'answering' || pausedRef.current) return
+    accrued.current = Math.round(accrued.current + (shownAt.current ? Date.now() - shownAt.current : 0))
+    shownAt.current = 0
+    setPaused(true)
+  }
+  const resume = (): void => {
+    if (!pausedRef.current) return
+    shownAt.current = Date.now()
+    setPaused(false)
+  }
 
   // 计时：shownAt 是当前题开始计时的时刻，暂停时为 0；accrued 是暂停前累计的用时
   const shownAt = useRef(0)
@@ -67,10 +116,69 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
 
   const meta = detail?.questions[index]
   const qid = meta?.qid
+  // 收录 / 不再练习。改不动的原因显示在页面上方的错误条里；键盘快捷键用到最新的一份，放进 ref
+  const book = useBookMark(qid, setError)
+  const bookRef = useRef(book)
+  bookRef.current = book
+  // 划词批注：解析、题干、材料里都能划
+  const annotations = useAnnotations(qid, setError)
+  const annFor = (field: AnnotationField) => annotations.list?.filter((a) => a.field === field)
+  const createAnnotation = (field: AnnotationField) => (draft: AnnotationDraft) => annotations.create({ field, ...draft })
   const limit = detail?.session.limit
   const limitMs = limit?.seconds ? limit.seconds * 1000 : null
   // 已经结束的会话（做完或中途放弃）：不能再作答，只能翻看
   const closed = detail ? detail.session.status !== 'active' : false
+
+  // ---------- 从列表页进来的浏览上下文 ----------
+  const { from: libFrom, params: libParams } = useMemo(() => {
+    const p = new URLSearchParams(ctx)
+    const f = p.get('from')
+    const from = f === 'wrong' || f === 'starred' || f === 'history' ? f : null
+    if (from) p.delete('from')
+    return { from, params: p }
+  }, [ctx])
+  // 已结束的会话里回看时，下一题/回看沿着来源列表走
+  const libNav = !!libFrom && closed
+  const [neighbors, setNeighbors] = useState<AttemptNeighbors | null>(null)
+  const neighborKey = libNav && qid ? `${libFrom}:${qid}` : null
+  useEffect(() => {
+    const from = libFrom
+    if (!from || !meta) {
+      setNeighbors(null)
+      return
+    }
+    let cancelled = false
+    const qs = new URLSearchParams(libParams)
+    if (from === 'history') {
+      qs.set('session', id)
+      qs.set('seq', String(meta.seq))
+    } else {
+      qs.set('qid', qid!)
+      qs.set('source', from)
+    }
+    api.get<AttemptNeighbors>(`/api/${from === 'history' ? 'attempts/neighbors' : 'book/neighbors'}?${qs}`).then(
+      (n) => {
+        if (!cancelled) setNeighbors(n)
+      },
+      () => {
+        if (!cancelled) setNeighbors({ prev: null, next: null })
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [neighborKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 沿来源列表翻到前一道 / 后一道；后一道到头了就回列表 */
+  const goNeighbor = (dir: 'prev' | 'next'): void => {
+    const n = neighbors?.[dir]
+    if (!n) {
+      if (dir === 'next') navigate(`/${libFrom}/list?${libParams.toString()}`)
+      return
+    }
+    navigate(`/practice/${n.sessionId}/${n.position}?${ctx}`)
+  }
+
   // 整组限时用的累计用时 = 其它题的作答时间（spentOthers）+ 当前题的计时（elapsedMs）
   const spentOthers = detail
     ? Object.values(detail.attempts).reduce((s, a) => s + (a.qid === qid ? 0 : a.timeMs), 0)
@@ -98,7 +206,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
     }
   }, [id])
 
-  // ---------- 载入当前题（只跟题目 id 走，提交后 detail 变化不会把它重置） ----------
+  // ---------- 载入当前题，交卷后才加载解析 ----------
   useEffect(() => {
     if (!qid) return
     const current = detailRef.current
@@ -110,10 +218,11 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
     setReveal(null)
     setError(null)
     setConfirmExit(false)
+    setPaused(false)
 
     Promise.all([
       cached(questionCache, qid, () => api.get<QuestionPublic>(`/api/questions/${qid}`)),
-      attempt ? cached(resultCache, qid, () => api.get<QuestionResult>(`/api/questions/${qid}/result`)) : null,
+      closed && attempt ? cached(resultCache, qid, () => api.get<QuestionResult>(`/api/questions/${qid}/result`)) : null,
     ]).then(
       ([q, r]) => {
         if (cancelled) return
@@ -121,11 +230,15 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
         setQuestion(q)
         if (attempt && r) {
           setReveal({ ...r, answer: attempt.answer })
-          setModuleAvgMs(null)
           setFrozenMs(attempt.timeMs)
           shownAt.current = 0
           setPhase('revealed')
-        } else if (current.session.status !== 'active') {
+        } else if (!closed && attempt) {
+          setSelection(attempt.chosen?.split('') ?? [])
+          setFrozenMs(attempt.timeMs)
+          shownAt.current = 0
+          setPhase('submitted')
+        } else if (closed) {
           // 结束的会话里没答的题：只看题面。答案不给——这道题以后还会再出到
           shownAt.current = 0
           setPhase('ended')
@@ -138,8 +251,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
       (err: unknown) => {
         if (cancelled) return
         setError(describeError(err))
-        shownAt.current = Date.now()
-        setPhase('answering')
+        shownAt.current = 0
       },
     )
 
@@ -154,16 +266,17 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
     return () => {
       cancelled = true
     }
-  }, [qid, index])
+  }, [qid, index, closed])
 
   // ---------- 计时 ----------
   const now = useNow(phase === 'answering')
   const elapsedMs =
     phase === 'answering' ? accrued.current + (shownAt.current ? now - shownAt.current : 0) : phase === 'loading' ? 0 : frozenMs
 
-  // 切到别的窗口时暂停计时
+  // 切到别的窗口时暂停计时；手动暂停期间不受可见性影响
   useEffect(() => {
     const onVisibility = () => {
+      if (pausedRef.current) return
       if (document.hidden) {
         if (shownAt.current) {
           accrued.current += Date.now() - shownAt.current
@@ -179,7 +292,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
 
   // ---------- 提交 ----------
   const submit = async (opts: { timedOut?: boolean; selection?: string[] } = {}) => {
-    if (!detail || !question || phase !== 'answering') return
+    if (!detail || !question || closed || finishing || phaseRef.current !== 'answering') return
     const timedOut = !!opts.timedOut
     const chosen = [...(opts.selection ?? selection)].sort().join('')
     if (!timedOut && !chosen) return
@@ -187,6 +300,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
     accrued.current = timeMs
     shownAt.current = 0
     setFrozenMs(timeMs)
+    phaseRef.current = 'submitting'
     setPhase('submitting')
     setError(null)
     try {
@@ -198,10 +312,16 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
         timedOut,
       })
       resultCache.set(question.qid, outcome)
-      setReveal(outcome)
-      setModuleAvgMs(outcome.moduleAvgMs)
-      setPhase('revealed')
+      setSelection(outcome.attempt.chosen?.split('') ?? [])
+      phaseRef.current = 'submitted'
+      setPhase('submitted')
       setDetail((d) => (d ? { ...d, session: outcome.session, attempts: { ...d.attempts, [question.qid]: outcome.attempt } } : d))
+      if (outcome.session.status !== 'active') {
+        setSummary(true)
+      } else if (index + 1 < detail.questions.length) {
+        phaseRef.current = 'submitted'
+        goTo(index + 1)
+      }
     } catch (err) {
       // 没提交成功就回到作答状态，已经用掉的时间保留
       setError(describeError(err))
@@ -222,7 +342,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
 
   // ---------- 选择、翻页、结束 ----------
   const select = (key: string) => {
-    if (phase !== 'answering' || !question) return
+    if (finishing || phaseRef.current !== 'answering' || !question) return
     if (question.qtype === 'multi') {
       setSelection((s) => (s.includes(key) ? s.filter((k) => k !== key) : [...s, key]))
       return
@@ -232,6 +352,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
   }
 
   const goTo = (i: number) => {
+    if (finishing || phaseRef.current === 'submitting') return
     setConfirmExit(false)
     if (seq !== undefined) navigate(`/practice/${id}/${i + 1}`)
     else setIndex(i)
@@ -239,16 +360,44 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
 
   const next = () => {
     if (!detail) return
+    // 从列表页进来回看时：下一题沿来源列表走，到头回列表
+    if (libNav && (phaseRef.current === 'revealed' || phaseRef.current === 'ended' || phaseRef.current === 'submitted')) {
+      goNeighbor('next')
+      return
+    }
     if (index + 1 < detail.questions.length) {
       goTo(index + 1)
       return
     }
-    if (detail.session.status === 'active') void api.post(`/api/sessions/${id}/finish`).catch(() => {})
-    setSummary(true)
+    void finish()
   }
 
-  // 左上角的出口：作答中是「结束」（要点两下确认），回看时是直接返回
+  const finish = async () => {
+    if (finishing || phaseRef.current === 'submitting') return
+    if (closed) {
+      setSummary(true)
+      return
+    }
+    setFinishing(true)
+    setError(null)
+    try {
+      const finished = await api.post<SessionDetail>(`/api/sessions/${id}/finish`)
+      setDetail(finished)
+      setSummary(true)
+    } catch (err) {
+      setError(describeError(err))
+    } finally {
+      setFinishing(false)
+    }
+  }
+
+  // 左上角的出口：作答中是「结束」（要点两下确认），回看时是直接返回。
+  // 从列表页进来回看时，出口回到那个列表
   const exit = async () => {
+    if (libNav) {
+      navigate(`/${libFrom}/list?${libParams.toString()}`)
+      return
+    }
     if (seq !== undefined) {
       navigate(`/practice/${id}`)
       return
@@ -257,8 +406,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
       setConfirmExit(true)
       return
     }
-    await api.post(`/api/sessions/${id}/finish`).catch(() => {})
-    navigate('/')
+    await finish()
   }
 
   // 「确认结束」三秒后自动取消
@@ -273,21 +421,50 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
   onKeyRef.current = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const target = e.target instanceof HTMLElement ? e.target : null
-    if (target?.closest('input, textarea, select, [contenteditable]')) return
+    // 暂停中：忽略答题快捷键，P / Esc / 空格 / 回车恢复
+    if (pausedRef.current) {
+      if (['p', 'P', 'Escape', ' ', 'Enter'].includes(e.key)) {
+        e.preventDefault()
+        resume()
+      }
+      return
+    }
+    if (target?.closest('input, textarea, select, [contenteditable], [data-separator]')) return
     // 图片放大层开着时不响应答题快捷键（Esc 由放大层自己处理）
-    if (document.querySelector('[data-lightbox]')) return
-    if (summary || !detail || !question) return
+    if (document.querySelector('[data-lightbox]:not(dialog), dialog[data-lightbox][open]')) return
+    if (summary || finishing || phaseRef.current === 'submitting' || !detail || !question) return
     if (e.key === 'Escape') {
       if (seq !== undefined) navigate(`/practice/${id}`)
       else setConfirmExit(false)
       return
     }
+    // S：收进 / 移出习题本。作答中、回看时都能用
+    if (e.key === 's' || e.key === 'S') {
+      e.preventDefault()
+      bookRef.current.toggle()
+      return
+    }
     if (phase === 'answering') {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const options = optionsRef.current?.querySelectorAll<HTMLButtonElement>('button[role]')
+        if (!options?.length) return
+        e.preventDefault()
+        const current = Array.from(options).findIndex((option) => option === target)
+        const direction = e.key === 'ArrowDown' ? 1 : -1
+        const nextIndex = current < 0 ? (direction === 1 ? 0 : options.length - 1) : (current + direction + options.length) % options.length
+        options[nextIndex].focus()
+        if (question.qtype !== 'multi') setSelection([question.options[nextIndex].key])
+        return
+      }
       const key = e.key.toUpperCase()
       if (key.length === 1 && question.options.some((o) => o.key === key)) {
         e.preventDefault()
         select(key)
-      } else if (e.key === 'Enter' && selection.length) {
+      } else if (e.key === 'Enter') {
+        if (!selection.length) {
+          if (optionsRef.current?.contains(target)) e.preventDefault()
+          return
+        }
         e.preventDefault()
         void submit()
       }
@@ -295,25 +472,33 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
     }
     const hasNext = index + 1 < detail.questions.length
     if (phase === 'ended') {
-      // 没作答的题：只能翻页。回看时翻到头就回小结
-      if (e.key === 'ArrowLeft' && index > 0) {
+      // 没作答的题：只能翻页。从列表进来沿列表走，翻到头回列表；否则翻到头回小结
+      if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        goTo(index - 1)
+        if (libNav) goNeighbor('prev')
+        else if (index > 0) goTo(index - 1)
       } else if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'Enter') {
         e.preventDefault()
-        if (hasNext) goTo(index + 1)
+        if (libNav) goNeighbor('next')
+        else if (hasNext) goTo(index + 1)
         else setSummary(true)
       }
       return
     }
-    if (phase === 'revealed') {
+    if (phase === 'revealed' || phase === 'submitted') {
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault()
         next()
-      } else if (e.key === 'ArrowLeft' && index > 0) {
+      } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        goTo(index - 1)
+        if (libNav) goNeighbor('prev')
+        else if (index > 0) goTo(index - 1)
       } else if (e.key === 'ArrowRight') {
+        if (libNav) {
+          e.preventDefault()
+          goNeighbor('next')
+          return
+        }
         // 作答中只能回到答过的题；已经结束的会话里哪一题都能看
         const after = detail.questions[index + 1]
         if (after && (closed || detail.attempts[after.qid])) {
@@ -357,7 +542,10 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
       <SessionSummary
         detail={detail}
         onHome={() => navigate('/')}
-        onReview={(i) => navigate(`/practice/${detail.session.id}/${i + 1}`)}
+        onReview={(i) => {
+          if (seq === i + 1) setSummary(false)
+          else navigate(`/practice/${detail.session.id}/${i + 1}`)
+        }}
         onAgain={async (body) => {
           const d = await api.post<SessionDetail>('/api/sessions', body)
           navigate(`/practice/${d.session.id}`)
@@ -368,11 +556,19 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
 
   const ticks: TickState[] = detail.questions.map((q) => {
     const a = detail.attempts[q.qid]
+    if (!closed && a) return 'submitted'
     return a ? (a.result === 'correct' ? 'correct' : a.result === 'timeout' ? 'timeout' : 'wrong') : 'unanswered'
   })
   const hasMaterial = !!question?.material
   const split = hasMaterial && materialOpen
+  const revealed = closed && phase === 'revealed' && !!reveal
   const reviewing = seq !== undefined
+  const panelLayoutId = split && revealed ? 'material-question-analysis' : split ? 'material-question' : 'question-analysis'
+  const defaultPanelLayout: Layout = split && revealed
+    ? { material: 25, question: 43, analysis: 32 }
+    : split
+      ? { material: 36, question: 64 }
+      : { question: 62, analysis: 38 }
 
   // 计时器：不限时和单题限时显示本题用时；整组限时显示整组剩余。没作答的题没有用时可显示
   let clockMs = elapsedMs
@@ -386,26 +582,152 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
   const keys = question?.options.map((o) => o.key) ?? []
   const multi = question?.qtype === 'multi'
   const instant = prefs.answerMode === 'instant'
-  const needConfirm = phase === 'answering' && (multi || !instant)
+  const needConfirm = phase === 'answering' && (multi || !instant || selection.length > 0)
   const attempt = question ? detail.attempts[question.qid] : undefined
   const verdict =
     attempt?.result === 'correct' ? '答对了' : attempt?.result === 'timeout' ? '超时未作答' : attempt ? '答错了' : ''
   const doubt = reveal?.doubt?.replace(/^\[!warning\]\s*/i, '').trim()
   const typeTag = multi ? '不定项选择 · ' : question?.qtype === 'judge' ? '判断题 · ' : ''
   const last = index + 1 >= detail.questions.length
-  const forwardLabel = !last ? '下一题' : closed ? '返回小结' : '查看小结'
+  // 从列表页进来回看时：下一题沿列表走，没有下一道就回列表
+  const forwardLabel = libNav
+    ? neighbors?.next
+      ? '下一题'
+      : '返回列表'
+    : !last
+      ? '下一题'
+      : closed
+        ? '返回小结'
+        : '结束并查看小结'
+
+  const materialCard = split && (
+    <aside className={`${styles.material} ${revealed ? styles.reviewMaterial : 'card'}`}>
+      <div className={`${styles.materialHead} ${revealed ? styles.reviewHeader : ''}`}>
+        <span className="label">材料</span>
+      </div>
+      <div className={styles.materialBody}>
+        <RichText
+          html={question!.material!}
+          className={styles.materialText}
+          field="material"
+          annotations={annFor('material')}
+          onCreate={createAnnotation('material')}
+          onUpdate={annotations.update}
+          onRemove={annotations.remove}
+        />
+      </div>
+    </aside>
+  )
+  const questionCard = (
+  <section className={`${styles.question} ${revealed ? styles.reviewQuestion : 'card'}`}>
+    {question && phase !== 'loading' ? (
+      <>
+        <div className={`${styles.meta} ${revealed ? styles.reviewHeader : ''}`}>
+          <span>
+            {typeTag}
+            {[question.region, question.year].filter(Boolean).join(' · ')}
+          </span>
+          <span className={styles.metaRight}>
+            <BookMarkButtons mark={book.mark} onToggle={book.toggle} onRetire={book.retire} />
+            <span className={`${styles.no} num`}>NO. {String(index + 1).padStart(3, '0')}</span>
+          </span>
+        </div>
+
+        <RichText
+          html={question.stem}
+          className={styles.stem}
+          field="stem"
+          annotations={annFor('stem')}
+          onCreate={createAnnotation('stem')}
+          onUpdate={annotations.update}
+          onRemove={annotations.remove}
+        />
+
+        <div ref={optionsRef}>
+          <OptionList
+            options={question.options}
+            qtype={question.qtype}
+            phase={phase === 'ended' ? 'revealed' : phase}
+            selection={selection}
+            answer={revealed ? reveal?.answer ?? null : null}
+            chosen={attempt?.chosen ?? null}
+            onSelect={select}
+          />
+        </div>
+        {multi && phase === 'answering' && <p className={styles.hint}>不定项选择：可以选多个，选好后按回车提交</p>}
+
+        {phase === 'ended' && (
+          <div className={styles.result}>
+            <span className={`${styles.verdict} ${styles.verdictTimeout}`}>本题未作答</span>
+            <span className={styles.detail}>这组题结束时还没做到它。答案不显示，以后还会再出到这道题</span>
+          </div>
+        )}
+
+      </>
+    ) : (
+      <div className={styles.loading}>
+        <p className="label">正在载入题目</p>
+      </div>
+    )}
+  </section>
+  )
+  const analysisCard = revealed && reveal && question && (
+    <aside className={`${styles.analysisCol} ${styles.reviewAnalysis}`} aria-label="答案与解析">
+      <div className={`${styles.result} ${styles.reviewHeader}`}>
+        <span
+          className={`${styles.verdict} ${attempt?.result === 'correct' ? styles.verdictOk : attempt?.result === 'timeout' ? styles.verdictTimeout : ''}`}
+        >
+          {verdict}
+        </span>
+        <span className={styles.detail}>{paceText(attempt?.timeMs ?? 0, null)}</span>
+      </div>
+
+      <section className={styles.exp}>
+        <div className={styles.expHead}>
+          <span className="label">解析</span>
+          {reveal.verified && <span className={styles.badge}>答案已核验</span>}
+        </div>
+        {doubt && <p className={styles.doubt}>{doubt}</p>}
+        <RichText
+          html={reveal.analysis}
+          className={styles.analysis}
+          field="analysis"
+          annotations={annFor('analysis')}
+          onCreate={createAnnotation('analysis')}
+          onUpdate={annotations.update}
+          onRemove={annotations.remove}
+        />
+      </section>
+
+      {attempt && <AiExplain key={question.qid} sessionId={id} attempt={attempt} />}
+
+      <QuestionNote key={question.qid} qid={question.qid} />
+      {reveal.deep && <Notes data={reveal.deep} />}
+    </aside>
+  )
 
   return (
     <Sheet width={split ? 1200 : undefined}>
       <header className={styles.bar}>
-        <button type="button" className={styles.exit} onClick={() => void exit()}>
-          {reviewing ? (closed ? '返回小结' : '返回作答') : confirmExit ? '再点一次确认结束' : '结束'}
+        <button type="button" className={styles.exit} disabled={finishing || phase === 'submitting'} onClick={() => void exit()}>
+          {libNav ? '返回列表' : reviewing ? (closed ? '返回小结' : '返回作答') : confirmExit ? '再点一次确认结束' : '结束'}
         </button>
         <span className={styles.sep} />
         <span className={styles.crumb}>
           <b>{question?.module ?? meta?.module}</b> · {question?.category ?? meta?.category}
         </span>
         <div className={styles.right}>
+          {phase === 'answering' && (
+            <button
+              type="button"
+              className={styles.pauseBtn}
+              onClick={() => (paused ? resume() : pause())}
+              title={paused ? '继续作答（P）' : '暂停：计时停、内容盖住（P）'}
+            >
+              {paused ? <Play size={13} strokeWidth={1.75} aria-hidden /> : <Pause size={13} strokeWidth={1.75} aria-hidden />}
+              {paused ? '继续' : '暂停'}
+            </button>
+          )}
           {limit?.kind === 'session' && phase !== 'ended' && <span className={styles.limitTag}>整组剩余</span>}
           {phase !== 'ended' && (
             <span className={`${styles.timer} num ${late ? styles.late : ''}`}>{formatClock(clockMs)}</span>
@@ -413,8 +735,25 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
           <span className={`${styles.count} num`}>
             <b>{String(index + 1).padStart(2, '0')}</b> / {detail.questions.length}
           </span>
+          <ThemeButton />
         </div>
       </header>
+      {paused && (
+        <div className={styles.pauseOverlay} role="dialog" aria-label="已暂停">
+          <div className={styles.pauseCard}>
+            <p className="label">已暂停</p>
+            <p className={`${styles.pauseTime} num`}>
+              {limit?.kind === 'session' && limitMs
+                ? `剩余 ${formatClock(Math.max(0, limitMs - (spentOthers + elapsedMs)))}`
+                : `已用时 ${formatClock(elapsedMs)}`}
+            </p>
+            <button type="button" className="btn btn--primary btn--lg" onClick={resume}>
+              继续作答
+            </button>
+            <p className={styles.pauseHint}>计时已停 · 按 P 或 Esc 继续</p>
+          </div>
+        </div>
+      )}
       <div className={styles.rulerWrap}>
         <Ruler
           states={ticks}
@@ -432,91 +771,54 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
         </div>
       )}
 
-      <main className={split ? styles.split : styles.content}>
-        {split && (
-          <aside className={styles.material}>
-            <div className={styles.materialHead}>
-              <span className="label">材料</span>
-            </div>
-            <div className={styles.materialBody}>
-              <RichText html={question!.material!} className={styles.materialText} />
-            </div>
-          </aside>
-        )}
-
-        <section className={styles.question}>
-          {question && phase !== 'loading' ? (
-            <>
-              <div className={styles.meta}>
-                <span>
-                  {typeTag}
-                  {[question.region, question.year].filter(Boolean).join(' · ')}
-                </span>
-                <span className={`${styles.no} num`}>NO. {String(index + 1).padStart(3, '0')}</span>
-              </div>
-
-              <RichText html={question.stem} className={styles.stem} />
-
-              <OptionList
-                options={question.options}
-                qtype={question.qtype}
-                phase={phase === 'answering' || phase === 'submitting' ? phase : 'revealed'}
-                selection={selection}
-                answer={reveal?.answer ?? null}
-                chosen={attempt?.chosen ?? null}
-                onSelect={select}
-              />
-              {multi && phase === 'answering' && <p className={styles.hint}>不定项选择：可以选多个，选好后按回车提交</p>}
-
-              {phase === 'ended' && (
-                <div className={styles.result}>
-                  <span className={`${styles.verdict} ${styles.verdictTimeout}`}>本题未作答</span>
-                  <span className={styles.detail}>这组题结束时还没做到它。答案不显示，以后还会再出到这道题</span>
-                </div>
-              )}
-
-              {phase === 'revealed' && reveal && (
-                <>
-                  <div className={styles.result}>
-                    <span
-                      className={`${styles.verdict} ${attempt?.result === 'correct' ? styles.verdictOk : attempt?.result === 'timeout' ? styles.verdictTimeout : ''}`}
-                    >
-                      {verdict}
-                    </span>
-                    <span className={styles.detail}>{paceText(attempt?.timeMs ?? 0, moduleAvgMs)}</span>
-                  </div>
-
-                  <section className={styles.exp}>
-                    <div className={styles.expHead}>
-                      <span className="label">解析</span>
-                      {reveal.verified && <span className={styles.badge}>答案已核验</span>}
-                    </div>
-                    {doubt && <p className={styles.doubt}>{doubt}</p>}
-                    <RichText html={reveal.analysis} className={styles.analysis} />
-                  </section>
-
-                  {attempt && <AiExplain key={question.qid} sessionId={id} attempt={attempt} />}
-
-                  {reveal.deep && <Notes data={reveal.deep} />}
-                </>
-              )}
-            </>
-          ) : (
-            <div className={styles.loading}>
-              <p className="label">正在载入题目</p>
-            </div>
-          )}
-        </section>
+      <main className={split || revealed ? styles.panelShell : styles.content}>
+        {wide && (split || revealed) ? (
+          <Group
+            key={panelLayoutId}
+            id={panelLayoutId}
+            orientation="horizontal"
+            className={`${styles.panels} ${revealed ? styles.reviewPanels : ''}`}
+            defaultLayout={loadPanelLayout(panelLayoutId, defaultPanelLayout)}
+            onLayoutChanged={(layout, meta) => {
+              if (!meta.isUserInteraction) return
+              try {
+                localStorage.setItem(`chronus.panels.${panelLayoutId}`, JSON.stringify(layout))
+              } catch {
+                // Keep the current layout for this visit when storage is unavailable.
+              }
+            }}
+          >
+            {split && (
+              <>
+                <Panel id="material" minSize="22%" style={{ overflow: 'visible' }}>
+                  {materialCard}
+                </Panel>
+                <Separator className={styles.resizeHandle} aria-label="调整材料宽度" />
+              </>
+            )}
+              <Panel id="question" defaultSize={defaultPanelLayout.question} minSize="32%" style={{ overflow: 'visible' }}>
+              {questionCard}
+            </Panel>
+            {revealed && (
+              <>
+                <Separator className={styles.resizeHandle} aria-label="调整解析宽度" />
+                <Panel id="analysis" defaultSize={defaultPanelLayout.analysis} minSize="23%" style={{ overflow: 'visible' }}>
+                  {analysisCard}
+                </Panel>
+              </>
+            )}
+          </Group>
+        ) : <div className={styles.stackedPanels}>{materialCard}{questionCard}{analysisCard}</div>}
       </main>
 
       <footer className={styles.actions}>
         <div className={styles.hints}>
           {phase === 'answering' && !multi && instant ? (
-            <span>点击选项即提交</span>
+            <span>点击选项即提交 · ↑↓ 选择，回车确认</span>
           ) : phase === 'answering' ? (
             <>
               <span>
-                <kbd>{keys[0]}</kbd>–<kbd>{keys[keys.length - 1]}</kbd> {selection.length ? '改选' : '选择'}
+                <kbd>{keys[0]}</kbd>–<kbd>{keys[keys.length - 1]}</kbd> {selection.length ? '改选' : '选择'} · ↑↓ {multi ? '移动，空格勾选' : '选择'}
               </span>
               {needConfirm && (
                 <span>
@@ -529,7 +831,7 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
               <kbd>←</kbd>
               <kbd>→</kbd> 翻看
             </span>
-          ) : phase === 'revealed' ? (
+          ) : phase === 'revealed' || phase === 'submitted' ? (
             <>
               <span>
                 <kbd>空格</kbd> {forwardLabel}
@@ -548,12 +850,12 @@ export default function PracticeView({ id, seq }: { id: string; seq?: number }) 
             </button>
           )}
           {phase === 'answering' && needConfirm && (
-            <button type="button" className={styles.btnPrimary} disabled={!selection.length} onClick={() => void submit()}>
+            <button type="button" className={styles.btnPrimary} disabled={finishing || !selection.length} onClick={() => void submit()}>
               确认答案 <kbd>⏎</kbd>
             </button>
           )}
-          {(phase === 'revealed' || phase === 'ended') && (
-            <button type="button" className={styles.btnPrimary} onClick={next}>
+          {(phase === 'revealed' || phase === 'submitted' || phase === 'ended') && (
+            <button type="button" className={styles.btnPrimary} disabled={finishing} onClick={next}>
               {forwardLabel} <kbd>空格</kbd>
             </button>
           )}
@@ -593,7 +895,7 @@ function SessionSummary({
 
   return (
     <Sheet>
-      <main className={styles.summary}>
+      <main className={styles.summary + ' card'}>
         <p className="label">{detail.session.status === 'done' ? '本组完成' : '本组提前结束'}</p>
         <h1 className={styles.summaryTitle}>
           答对{' '}

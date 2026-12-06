@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { openAppDb } from './db'
-import { listActiveSessions, sessionDetail } from './sessionStore'
+import { listBook } from './book'
+import { listActiveSessions, listRecentSessions, sessionDetail } from './sessionStore'
 
 // 题目清单（session_questions）不同步：别的设备创建的会话在这台设备上只有会话本身和作答记录
 function fixture() {
@@ -66,6 +67,20 @@ test('别的设备创建的会话：回看列表由作答记录拼出来，按�
   )
   assert.deepEqual(Object.keys(remote.attempts), ['q7', 'q9'])
   assert.equal(remote.session.answered, 2)
+
+  db.exec("UPDATE attempts SET result = 'wrong' WHERE id IN ('a1', 'b3')")
+  assert.deepEqual(listRecentSessions(db).map((s) => s.id), ['remote', 'local'])
+  // 习题本按题去重，回看地址是「哪一组里的第几题」：本机的会话按题目清单数，别的设备的按作答先后数
+  assert.deepEqual(listBook(db, () => new Map()).map((q) => [q.qid, q.last?.position]), [['q9', 2], ['q2', 2]])
+
+  session.run('later', 'done', 30, 31)
+  db.prepare(`INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, result, time_ms, answered_at, updated_at)
+    VALUES ('later-correct', 'later', 'q9', 0, 'xingce', '判断推理', '逻辑判断', 'correct', 1000, 31, 31)`).run()
+  // 后来做对了也还留在习题本里
+  assert.deepEqual(listBook(db, () => new Map()).map((q) => [q.qid, q.last?.sessionId, q.wrongs]), [
+    ['q9', 'later', 1],
+    ['q2', 'local', 1],
+  ])
 
   // 一道都没答过的远端会话：什么也回看不了
   session.run('remote-empty', 'abandoned', 3, 3)

@@ -77,6 +77,15 @@ export function listActiveSessions(db: DatabaseSync): Session[] {
   ).map((r) => toSession(db, r))
 }
 
+export function listRecentSessions(db: DatabaseSync): Session[] {
+  return rows<SessionRow>(db, `
+    SELECT s.* FROM sessions s
+    WHERE s.deleted = 0 AND s.status IN ('done', 'abandoned')
+      AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.id AND a.deleted = 0)
+    ORDER BY COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT 5
+  `).map((s) => toSession(db, s))
+}
+
 export function questionsInSession(db: DatabaseSync, id: string): QuestionInSession[] {
   return rows<QuestionInSession>(
     db,

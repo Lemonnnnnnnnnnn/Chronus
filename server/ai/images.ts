@@ -2,8 +2,8 @@ import { deflateSync } from 'node:zlib'
 import webp from 'webp-wasm'
 
 /**
- * 题库图片都是 webp，智谱的图片输入只收 jpg / png / jpeg。
- * 发送前在本机解码成像素、再写成 PNG。解码用 webp-wasm（libwebp 的 WebAssembly 版），PNG 编码就在这里。
+ * 题库图片都是 webp，多数服务的图片输入只收 jpg / png。
+ * 发送前在本机解码成像素、再写成 PNG（通用格式）。解码用 webp-wasm（libwebp 的 WebAssembly 版），PNG 编码就在这里。
  */
 
 export interface PngImage {

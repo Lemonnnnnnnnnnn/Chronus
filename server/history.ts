@@ -1,0 +1,159 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { row, rows } from './db'
+import { DURATIONS } from '../shared/duration'
+import type { AttemptFilter, AttemptPage, AttemptRecord, AttemptStat, AttemptResult } from '../shared/types'
+
+/** 作答记录：按条件列出做过的题，回看时能直接跳到那一次作答。 */
+
+interface AttemptRow {
+  id: string
+  qid: string
+  session_id: string
+  seq: number
+  module: string
+  category: string
+  result: string
+  time_ms: number
+  timed_out: number
+  answered_at: number | null
+  position: number
+}
+
+/**
+ * position 是这道题在会话里排第几（从 1 数）：
+ * 本机创建的会话有题目清单，按清单数；别的设备创建的会话这里没有清单，只能按作答先后数。
+ */
+const COLUMNS = `
+  a.id, a.qid, a.session_id, a.seq, COALESCE(a.module, '') AS module, COALESCE(a.category, '') AS category,
+  a.result, a.time_ms, a.timed_out, COALESCE(a.answered_at, a.updated_at) AS answered_at,
+  CASE WHEN EXISTS (SELECT 1 FROM session_questions q WHERE q.session_id = a.session_id AND q.qid = a.qid)
+       THEN (SELECT COUNT(*) FROM session_questions q WHERE q.session_id = a.session_id AND q.seq <= a.seq)
+       ELSE (SELECT COUNT(*) FROM attempts b WHERE b.session_id = a.session_id AND b.deleted = 0 AND b.seq <= a.seq)
+  END AS position`
+
+const FROM = 'FROM attempts a JOIN sessions s ON s.id = a.session_id'
+
+function toAttemptRecord(a: AttemptRow): AttemptRecord {
+  return {
+    id: a.id,
+    qid: a.qid,
+    sessionId: a.session_id,
+    position: a.position,
+    seq: a.seq,
+    module: a.module,
+    category: a.category,
+    result: a.result as AttemptResult,
+    timeMs: a.time_ms,
+    timedOut: !!a.timed_out,
+    answeredAt: a.answered_at ?? 0,
+  }
+}
+
+/** SQLite 一条语句里绑定的参数有上限，一次最多问这么多道题 */
+const CHUNK = 500
+
+/** 按记录 id 取作答；传进来的 id 可能不存在（被删了），结果里就没有它 */
+export function attemptsById(db: DatabaseSync, ids: string[]): Map<string, AttemptRecord> {
+  const out = new Map<string, AttemptRecord>()
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const part = ids.slice(i, i + CHUNK)
+    for (const a of rows<AttemptRow>(
+      db,
+      `SELECT ${COLUMNS} ${FROM} WHERE a.deleted = 0 AND s.deleted = 0 AND a.id IN (${part.map(() => '?').join(',')})`,
+      ...part,
+    )) {
+      out.set(a.id, toAttemptRecord(a))
+    }
+  }
+  return out
+}
+
+/** 软删一批作答记录（留删除记录随同步走）。被删的题回到没做过，会重新进练习池 */
+export function deleteAttempts(db: DatabaseSync, ids: string[]): number {
+  const now = Date.now()
+  let n = 0
+  db.exec('BEGIN')
+  try {
+    const stmt = db.prepare('UPDATE attempts SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0')
+    for (const id of ids) n += Number(stmt.run(now, id).changes)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return n
+}
+
+function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[] } {
+  const where: string[] = ['a.deleted = 0', 's.deleted = 0']
+  const args: (string | number)[] = []
+  const inList = (column: string, values: (string | number)[] | undefined): void => {
+    if (!values?.length) return
+    where.push(`${column} IN (${values.map(() => '?').join(',')})`)
+    args.push(...values)
+  }
+  inList('a.module', f.modules)
+  inList('a.category', f.categories)
+  inList('a.result', f.results)
+  if (f.durations?.length) {
+    const ranges = DURATIONS.filter((d) => f.durations!.includes(d.id))
+    where.push(`(${ranges.map(() => '(a.time_ms >= ? AND a.time_ms < ?)').join(' OR ')})`)
+    for (const r of ranges) args.push(r.minMs, r.maxMs)
+  }
+  return { sql: where.join(' AND '), args }
+}
+
+/** 一页作答记录，最近的在前；byModule 是同一条件下的模块 / 大类汇总（进页面的第一层统计用） */
+export function listAttempts(db: DatabaseSync, f: AttemptFilter): AttemptPage {
+  const { sql, args } = filterWhere(f)
+  const total = row<{ n: number }>(db, `SELECT COUNT(*) AS n ${FROM} WHERE ${sql}`, ...args)?.n ?? 0
+  const attempts =
+    f.offset < total
+      ? rows<AttemptRow>(
+          db,
+          `SELECT ${COLUMNS} ${FROM} WHERE ${sql} ORDER BY a.answered_at DESC, a.id DESC LIMIT ? OFFSET ?`,
+          ...args,
+          f.limit,
+          f.offset,
+        ).map(toAttemptRecord)
+      : []
+  return { attempts, total, byModule: attemptStats(db, f) }
+}
+
+/** 同一条件下按模块、大类汇总的作答（正确率、平均用时），给列表页的统计层 */
+export function attemptStats(db: DatabaseSync, f: AttemptFilter): AttemptStat[] {
+  const { sql, args } = filterWhere(f)
+  return rows<{ module: string; category: string; answered: number; correct: number; ms: number; timed: number }>(
+    db,
+    `SELECT COALESCE(a.module, '') AS module, COALESCE(a.category, '') AS category,
+            COUNT(*) AS answered, SUM(a.result = 'correct') AS correct,
+            SUM(CASE WHEN a.timed_out = 0 AND a.time_ms > 0 THEN a.time_ms ELSE 0 END) AS ms,
+            SUM(a.timed_out = 0 AND a.time_ms > 0) AS timed
+       ${FROM} WHERE ${sql} GROUP BY 1, 2`,
+    ...args,
+  )
+    .map((r) => ({ module: r.module, category: r.category, answered: r.answered, correct: r.correct, avgMs: r.timed ? Math.round(r.ms / r.timed) : null }))
+    .sort((a, b) => b.answered - a.answered || a.module.localeCompare(b.module, 'zh') || a.category.localeCompare(b.category, 'zh'))
+}
+
+/**
+ * 同一条件下某次作答的前一条和后一条（列表页进入题目后沿列表浏览用）。
+ * 顺序和列表一致：最近作答在前。「前」是列表里更上面的一条（更新的），「后」是更下面的一条（更早的）。
+ */
+export function attemptNeighbors(
+  db: DatabaseSync,
+  f: AttemptFilter,
+  session: string,
+  seq: number,
+): { prev: AttemptRecord | null; next: AttemptRecord | null } {
+  const target = row<{ id: string }>(db, 'SELECT id FROM attempts WHERE session_id = ? AND seq = ? AND deleted = 0', session, seq)
+  if (!target) return { prev: null, next: null }
+  const { sql, args } = filterWhere(f)
+  const ordered = rows<{ id: string }>(db, `SELECT a.id ${FROM} WHERE ${sql} ORDER BY a.answered_at DESC, a.id DESC`, ...args)
+  const idx = ordered.findIndex((o) => o.id === target.id)
+  if (idx < 0) return { prev: null, next: null }
+  const prevId = ordered[idx - 1]?.id
+  const nextId = ordered[idx + 1]?.id
+  const found = attemptsById(db, [prevId, nextId].filter((x): x is string => !!x))
+  return { prev: (prevId && found.get(prevId)) || null, next: (nextId && found.get(nextId)) || null }
+}

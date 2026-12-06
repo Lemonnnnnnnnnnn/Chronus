@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+import { migrate } from './migrate'
+import type { ApiDeps } from './routes'
+import { applyAiConfig, getAiConfig } from './settings'
+
+test('AI reasoning effort 持久化，旧配置使用 low 默认值，非法修改不写入', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const deps = { db, secrets: { async get() { return null }, async set() {}, async delete() {} } } as unknown as ApiDeps
+
+  assert.equal(getAiConfig(db).effort, 'low')
+  assert.deepEqual(await applyAiConfig(deps, {
+    baseUrl: 'https://api.example.com/v1',
+    model: 'study-model',
+    effort: 'high',
+  }), { ok: true })
+  assert.equal(getAiConfig(db).effort, 'high')
+  assert.equal(getAiConfig(db).endpoint, 'https://api.example.com/v1/chat/completions')
+
+  assert.equal((await applyAiConfig(deps, {
+    baseUrl: 'not a url',
+    model: 'other-model',
+    effort: 'max',
+  })).ok, false)
+  assert.equal(getAiConfig(db).model, 'study-model')
+  assert.equal(getAiConfig(db).effort, 'high')
+})
+
+test('保存时按模型认的档位归一：不认的档位换成最接近的；不能调思考深度的模型原样留着', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const never: typeof fetch = async () => {
+    throw new Error('内置规则查得到的型号不该联网')
+  }
+  const deps = { db, secrets: { async get() { return null }, async set() {}, async delete() {} }, fetchImpl: never } as unknown as ApiDeps
+
+  // GLM-5.4 只认 low / high / max：medium 换成 high
+  const baseUrl = 'https://open.bigmodel.cn/api/paas/v4'
+  assert.equal((await applyAiConfig(deps, { baseUrl, model: 'glm-5.4', effort: 'medium' })).ok, true)
+  assert.equal(getAiConfig(db).effort, 'high')
+  // 换成别的模型时存着的档位对不上库里的老值、或者干脆不合法：退回 low
+  db.prepare("UPDATE app_settings SET value = 'ultra' WHERE key = 'ai.effort'").run()
+  assert.equal(getAiConfig(db).effort, 'low')
+
+  // GLM-4.6 调不了思考深度：选的档位不动，换回支持的型号时还用得上
+  assert.equal((await applyAiConfig(deps, { baseUrl, model: 'glm-4.6', effort: 'max' })).ok, true)
+  assert.equal(getAiConfig(db).effort, 'max')
+  // 没见过的新型号：不替用户改
+  assert.equal((await applyAiConfig(deps, { baseUrl, model: 'glm-6', effort: 'medium' })).ok, true)
+  assert.equal(getAiConfig(db).effort, 'medium')
+  // 取值不合法的请求不写入
+  assert.equal((await applyAiConfig(deps, { baseUrl, model: 'glm-5.4', effort: 'ultra' })).ok, false)
+  assert.equal(getAiConfig(db).effort, 'medium')
+})

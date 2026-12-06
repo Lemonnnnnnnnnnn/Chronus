@@ -48,6 +48,11 @@
   min-height: 12px;
 }
 
+/* 暗色下题目图片反色：白底黑线的题图翻成暗底亮线，hue-rotate 把色相转回来 */
+[data-theme="dark"] .rich img {
+  filter: invert(1) hue-rotate(180deg);
+}
+
 .rich :global(.img-missing) {
   margin: 0 2px;
   padding: 0 6px;
@@ -56,6 +61,148 @@
   font-size: 0.8em;
 }
 
+/* ---------- 划词批注 ---------- */
+/* 高亮标记：锚定后在 DOM 里包上 mark[data-annotation]；文字用全墨色，高亮底上不加灰 */
+.rich mark[data-annotation] {
+  padding: 0;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* 暗色下高亮用亮色底（像荧光笔划在深色纸上），里面的文字翻成墨色才看得清 */
+[data-theme="dark"] .rich mark[data-annotation] {
+  color: #1f1d1a;
+}
+
+.hlYellow {
+  background: var(--hl-yellow);
+}
+
+.hlGreen {
+  background: var(--hl-green);
+}
+
+.hlBlue {
+  background: var(--hl-blue);
+}
+
+.hlRose {
+  background: var(--hl-rose);
+}
+
+.hlPurple {
+  background: var(--hl-purple);
+}
+
+/* 颜色工具条：划词松手后浮在选区上方。原生选区保留着，选完颜色才清掉 */
+.selToolbar {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+}
+
+.swatch:hover {
+  border-color: var(--ink-3);
+}
+
+.swOn,
+.swOn:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.toolbarClose {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.toolbarClose:hover {
+  color: var(--ink);
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+}
+
+.toolbarNote {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.toolbarNote:hover {
+  color: var(--accent);
+}
+
+/* 批注弹层：写文字、换颜色、删除 */
+.notePop {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 288px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 16px 56px rgb(20 18 16 / 24%);
+}
+
+.noteColors {
+  display: flex;
+  gap: 6px;
+}
+
+.notePop textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.notePop textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.noteActions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 放大层：幕布、提示字、图片衬底的颜色都跟着主题走（见 tokens.css），暗色下不再是一块白板压在亮幕布上 */
 .zoom {
   position: fixed;
   z-index: 50;
@@ -65,7 +212,7 @@
   align-items: center;
   justify-content: center;
   padding: 32px;
-  background: color-mix(in srgb, var(--ink) 88%, transparent);
+  background: var(--scrim);
   cursor: zoom-out;
 }
 
@@ -73,12 +220,18 @@
   max-width: 92vw;
   max-height: calc(100vh - 110px);
   height: auto;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+  background: var(--figure-bg);
+  box-shadow: 0 0 0 1px var(--figure-ring);
+}
+
+/* 暗色下放大层同样反色，和行内看到的一致 */
+[data-theme="dark"] .zoomImg {
+  background: transparent;
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .zoomHint {
   margin-top: 14px;
-  color: rgba(255, 253, 249, 0.7);
+  color: var(--scrim-ink);
   font-size: 13px;
 }

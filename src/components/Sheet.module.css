@@ -1,25 +1,24 @@
+/* 沉浸式：没有居中的卡片。整张视口就是纸（body 的网格透出来），
+   顶栏和内容区之间只靠发丝线分区，四角的定位标记落在视口四角。 */
 .frame {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
   min-height: 100vh;
+  padding: 0 16px;
+  /* 全宽的顶栏/底栏用负外边距出血，横向不能溢出 */
+  overflow-x: clip;
 }
 
+/* 内容直接排在纸上的字排架里；卡片区贴住 header 和 footer */
 .sheet {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: var(--sheet-w);
-  max-width: 100%;
-  min-height: 100vh;
-  background: var(--surface);
-  border-right: 1px solid var(--line-strong);
-  border-left: 1px solid var(--line-strong);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.35) inset,
-    0 12px 40px rgba(31, 29, 26, 0.07);
+  flex: 1;
+  min-height: 0;
 }
 
-/* 四角的定位标记：压在吸顶、吸底的栏之上 */
+/* 视口四角的定位标记 */
 .sheet::before,
 .sheet::after {
   position: absolute;
@@ -44,9 +43,4 @@
   border-width: 0 1px 1px 0;
 }
 
-@media (max-width: 800px) {
-  .sheet {
-    border-right: 0;
-    border-left: 0;
-  }
-}
+

@@ -1,9 +1,11 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { row } from '../db'
+import { attemptNeighbors, deleteAttempts, listAttempts } from '../history'
 import { newId } from '../ids'
 import { revealQuestion } from '../reveal'
-import type { AttemptOutcome, AttemptResult, QType } from '../../shared/types'
+import { durationIds } from '../../shared/duration'
+import type { AttemptFilter, AttemptOutcome, AttemptPage, AttemptResult, QType } from '../../shared/types'
 import type { ApiDeps } from './index'
 import { findQuestion } from './questions'
 import { getSession, toSession, type QuestionInSession } from '../sessionStore'
@@ -16,14 +18,76 @@ const Submit = z.object({
   timedOut: z.boolean().optional(),
 })
 
+/** 作答记录的筛选。同一个参数写多次表示多选：?modules=判断推理&modules=资料分析 */
+const List = z.object({
+  modules: z.array(z.string()).optional(),
+  categories: z.array(z.string()).optional(),
+  durations: z.array(z.enum(durationIds)).optional(),
+  results: z.array(z.enum(['correct', 'wrong', 'timeout'])).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+})
+
+/** 列表页进入题目后沿列表浏览：同筛选下某次作答的前一条和后一条 */
+const Neighbors = List.extend({
+  session: z.string().min(1),
+  seq: z.coerce.number().int().min(0),
+})
+
+/** 批量软删作答记录 */
+const Delete = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(500),
+})
+
 /** 把作答整理成规范形式：字母大写、去重、按字母序；没有选择就是 null */
 function normalizeChosen(chosen: string | null | undefined): string | null {
   const letters = [...new Set((chosen ?? '').toUpperCase().match(/[A-H]/g) ?? [])].sort()
   return letters.length ? letters.join('') : null
 }
 
-/** POST /api/attempts —— 提交一次作答。答案在服务端判定，提交之后才返回答案和解析。 */
+/**
+ * GET  /api/attempts —— 作答记录，最近的在前。可以按模块、大类、解题时长、结果筛，分页取
+ * POST /api/attempts —— 提交一次作答。答案在服务端判定，提交之后才返回答案和解析。
+ */
 export function registerAttempts(api: Hono, deps: ApiDeps): void {
+  // 要放在 /attempts/:id 这类带参数的路由前面；本文件里没有，顺序无妨
+  api.get('/attempts/neighbors', (c) => {
+    const parsed = Neighbors.safeParse({
+      modules: c.req.queries('modules'),
+      categories: c.req.queries('categories'),
+      durations: c.req.queries('durations'),
+      results: c.req.queries('results'),
+      session: c.req.query('session'),
+      seq: c.req.query('seq'),
+    })
+    if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
+    const { session, seq, ...filter } = parsed.data
+    return c.json(attemptNeighbors(deps.db, filter, session, seq))
+  })
+
+  // POST /attempts/delete —— 软删一批作答记录（随同步走；被删的题回到没做过）
+  api.post('/attempts/delete', async (c) => {
+    const parsed = Delete.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)
+    const deleted = deleteAttempts(deps.db, parsed.data.ids)
+    if (deleted) deps.sync.notify()
+    return c.json({ deleted })
+  })
+
+  api.get('/attempts', (c) => {
+    const parsed = List.safeParse({
+      modules: c.req.queries('modules'),
+      categories: c.req.queries('categories'),
+      durations: c.req.queries('durations'),
+      results: c.req.queries('results'),
+      limit: c.req.query('limit') ?? 50,
+      offset: c.req.query('offset') ?? 0,
+    })
+    if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
+    const filter: AttemptFilter = parsed.data
+    return c.json(listAttempts(deps.db, filter) satisfies AttemptPage)
+  })
+
   api.post('/attempts', async (c) => {
     const parsed = Submit.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)

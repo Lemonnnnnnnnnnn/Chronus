@@ -1,0 +1,164 @@
+.page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 16px 0 40px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.headLeft {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.sub {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 460px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  outline: none;
+}
+
+.error {
+  padding: 10px 16px;
+  border-left: 2px solid var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 14px;
+}
+
+.empty {
+  padding: 64px 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* 年份分节 */
+.yearSection {
+  margin-bottom: 8px;
+}
+
+.yearHead {
+  padding: 14px 0 8px;
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.yearCount {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* 卷子行：卷名占满，右边地区、题数、开始按钮 */
+.paperList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.paperRow {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.paperRow:hover {
+  background: var(--accent-soft);
+}
+
+.paperName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paperMeta {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.startBtn {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 5px;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.startBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.startBtn:disabled {
+  opacity: 0.5;
+}
+
+@media (max-width: 800px) {
+  .page {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+}
