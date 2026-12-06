@@ -165,7 +165,7 @@ test('按服务商 + 模型查支持的档位：结果有缓存；模型列表�
 test('GET /api/ai/efforts 按模型报支持的档位；不传模型是请求错误', async () => {
   using db = new DatabaseSync(':memory:')
   migrate(db)
-  db.prepare("INSERT INTO app_settings VALUES ('ai.model', 'glm-5.4'), ('ai.effort', 'max')").run()
+  db.prepare("INSERT INTO app_settings (key, value) VALUES ('ai.model', 'glm-5.4'), ('ai.effort', 'max')").run()
   const never: typeof fetch = async () => {
     throw new Error('不该去问服务商')
   }

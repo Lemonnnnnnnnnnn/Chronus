@@ -8,7 +8,7 @@ import type { ApiDeps } from './routes'
 /**
  * AI 的配置分两处：
  *   密钥在系统钥匙串（secrets），接口地址和模型在本地库 app_settings（不是秘密）。
- *   两边都不随做题记录同步，换一台设备要重新填。
+ *   app_settings 随做题记录一起同步，换一台设备地址和模型不用重填；密钥不同步，还是要填一次。
  *
  * 接口是 OpenAI 兼容的（智谱、DeepSeek 等都行）：存一个基地址，各服务自己的默认值见设置页的快捷项。
  */
@@ -61,7 +61,11 @@ const setting = (db: ApiDeps['db'], key: string): string | null =>
   (row<{ value: string }>(db, 'SELECT value FROM app_settings WHERE key = ?', key) ?? null)?.value ?? null
 
 const setSetting = (db: ApiDeps['db'], key: string, value: string): void => {
-  db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run(key, value)
+  db.prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at, deleted) VALUES (?, ?, ?, 0)').run(
+    key,
+    value,
+    Date.now(),
+  )
 }
 
 export interface AiConfig {

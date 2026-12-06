@@ -108,6 +108,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       body.sessionId,
       body.qid,
     )
+    // 题目清单随会话同步，别的设备创建的会话在这台设备上也能接着答；查不到的是旧版本设备创建、清单还没同步过来的
     if (!q) return c.json({ error: 'not_in_session' }, 400)
     const dup = row<{ id: string }>(
       db,

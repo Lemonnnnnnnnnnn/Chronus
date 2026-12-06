@@ -11,7 +11,7 @@ import type { DatabaseSync } from 'node:sqlite'
  * 同一条记录以 u（updated_at）新的为准。删除也是一条记录（d = 1），这样删除也能同步过去。
  */
 
-/** 参与同步的表，以及每张表按哪个时间列分到月份文件里 */
+/** 参与同步的表，以及每张表按哪个时间列分到月份文件里（列不在记录 c 里时按 u，即 updated_at） */
 export const SYNC_TABLES = {
   sessions: 'started_at',
   attempts: 'answered_at',
@@ -19,13 +19,17 @@ export const SYNC_TABLES = {
   favorites: 'created_at',
   notes: 'updated_at',
   annotations: 'updated_at',
+  session_questions: 'updated_at',
+  ai_sessions: 'created_at',
+  ai_messages: 'created_at',
+  app_settings: 'updated_at',
 } as const
 
 export type SyncTable = keyof typeof SYNC_TABLES
 
 /**
  * 每张表的主键列，记录里的 id 就是它。
- * 多数表是 id；favorites、notes 一题一条，主键是 qid。
+ * 多数表是 id；favorites、notes 一题一条，主键是 qid；app_settings 的主键是 key。
  */
 const SYNC_KEYS: Record<SyncTable, string> = {
   sessions: 'id',
@@ -34,6 +38,10 @@ const SYNC_KEYS: Record<SyncTable, string> = {
   favorites: 'qid',
   notes: 'qid',
   annotations: 'id',
+  session_questions: 'id',
+  ai_sessions: 'id',
+  ai_messages: 'id',
+  app_settings: 'key',
 }
 
 /** 每条记录都带着的三个列：主键、更新时间、是否删除 */
@@ -57,12 +65,13 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isTable = (v: unknown): v is SyncTable => typeof v === 'string' && Object.hasOwn(SYNC_TABLES, v)
 
 /**
- * 一条记录的主键。主键是 qid 的表，旧记录的键可能在 c.qid 里：
+ * 一条记录的主键。主键不是 id 的表，旧记录的键可能在 c 的主键列里：
  * 早期版本把每张表的主键都当成 id，favorites、notes 写出去的 id 是字符串 "undefined"，真正的键只在 c.qid 里。
  */
 const keyOf = (table: SyncTable, line: Record<string, unknown>): unknown => {
-  if (SYNC_KEYS[table] === 'id') return line.id
-  const column = isRecord(line.c) ? line.c.qid : undefined
+  const key = SYNC_KEYS[table]
+  if (key === 'id') return line.id
+  const column = isRecord(line.c) ? line.c[key] : undefined
   if (typeof column === 'string' && column) return column
   return line.id === 'undefined' ? undefined : line.id
 }

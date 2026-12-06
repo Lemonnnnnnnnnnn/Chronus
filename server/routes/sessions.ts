@@ -92,12 +92,12 @@ export function registerSessions(api: Hono, deps: ApiDeps): void {
          VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
       ).run(id, body.subject, body.mode, JSON.stringify(scope), qids.length, limit.kind, limit.seconds, now, now)
       const link = db.prepare(
-        `INSERT INTO session_questions (session_id, qid, seq, module, category, qtype, has_image)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO session_questions (id, session_id, qid, seq, module, category, qtype, has_image, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       qids.forEach((qid, seq) => {
         const m = meta.get(qid)
-        link.run(id, qid, seq, m?.module ?? null, m?.category ?? null, m?.qtype ?? 'single', m?.has_image ?? 0)
+        link.run(`${id}:${qid}`, id, qid, seq, m?.module ?? null, m?.category ?? null, m?.qtype ?? 'single', m?.has_image ?? 0, now)
       })
       db.exec('COMMIT')
     } catch (err) {

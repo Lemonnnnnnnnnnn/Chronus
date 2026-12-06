@@ -243,6 +243,59 @@ test('annotations（划词批注）也走同一套同步', () => {
   assert.equal((target.prepare('SELECT deleted FROM annotations WHERE id = ?').get('anno-1') as { deleted: number }).deleted, 1)
 })
 
+test('会话题单、追问对话、AI 配置也走同一套同步', () => {
+  const source = freshDb()
+  const at = 1500
+  source
+    .prepare(
+      "INSERT INTO session_questions (id, session_id, qid, seq, module, qtype, updated_at) VALUES ('s1:q1', 's1', 'q1', 0, '判断推理', 'single', ?)",
+    )
+    .run(at)
+  source
+    .prepare("INSERT INTO ai_sessions (id, practice_session_id, qid, created_at, updated_at) VALUES ('ai1', 's1', 'q1', ?, ?)")
+    .run(at, at)
+  source
+    .prepare(
+      "INSERT INTO ai_messages (id, ai_session_id, seq, role, content, created_at, updated_at) VALUES ('m1', 'ai1', 0, 'user', '为什么选 C', ?, ?)",
+    )
+    .run(at, at)
+  source.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('ai.model', 'glm-5.3', ?)").run(at)
+
+  const lines = pendingLines(source, 0)
+  assert.deepEqual(
+    lines.map((l) => `${l.t}:${l.id}`).sort(),
+    ['ai_messages:m1', 'ai_sessions:ai1', 'app_settings:ai.model', 'session_questions:s1:q1'],
+  )
+
+  const target = freshDb()
+  assert.deepEqual(outcome(applyLines(target, parseLines(encodeLines(lines)))), {
+    added: 4,
+    updated: 0,
+    skipped: 0,
+    applied: ['s1:q1', 'ai1', 'm1', 'ai.model'],
+  })
+  // 配置按 key 对记录，能读回来
+  assert.equal(
+    (target.prepare("SELECT value FROM app_settings WHERE key = 'ai.model'").get() as { value: string }).value,
+    'glm-5.3',
+  )
+  // 题单按 (session_id, qid) 查，答题时能用
+  assert.ok(target.prepare("SELECT qid FROM session_questions WHERE session_id = 's1' AND qid = 'q1'").get())
+  assert.equal(
+    (target.prepare('SELECT content FROM ai_messages WHERE ai_session_id = ? ORDER BY seq').get('ai1') as { content: string })
+      .content,
+    '为什么选 C',
+  )
+
+  // 配置改动也同步过去
+  source.prepare("UPDATE app_settings SET value = 'glm-4.6', updated_at = ? WHERE key = 'ai.model'").run(at + 10)
+  applyLines(target, pendingLines(source, at))
+  assert.equal(
+    (target.prepare("SELECT value FROM app_settings WHERE key = 'ai.model'").get() as { value: string }).value,
+    'glm-4.6',
+  )
+})
+
 test('坏行跳过；不认识的表跳过', () => {
   const lines = parseLines(['not json', '{"t":"users","id":"x","u":1,"d":0,"c":{}}', JSON.stringify(SESSION), ''].join('\n'))
   assert.deepEqual(lines, [SESSION])

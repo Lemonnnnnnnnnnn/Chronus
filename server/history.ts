@@ -21,7 +21,7 @@ interface AttemptRow {
 
 /**
  * position 是这道题在会话里排第几（从 1 数）：
- * 本机创建的会话有题目清单，按清单数；别的设备创建的会话这里没有清单，只能按作答先后数。
+ * 会话有题目清单（本机创建的、或同步来的）就按清单数；还没有清单的（旧版本设备创建的、同步未拉到）只能按作答先后数。
  */
 const COLUMNS = `
   a.id, a.qid, a.session_id, a.seq, COALESCE(a.module, '') AS module, COALESCE(a.category, '') AS category,

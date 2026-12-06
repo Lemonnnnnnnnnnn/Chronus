@@ -5,6 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { openAppDb } from '../db'
 import { createFileSecretStore } from '../secrets'
+import { getAiConfig } from '../settings'
 import { getDeviceId, getSyncError, pendingCount, runSync, SyncNotConfiguredError, type SyncEngineDeps } from './engine'
 import { createFakeGitHub, fetchFromFake, type FakeGitHub } from './fakeGitHub'
 import { GITHUB_TOKEN_NAME, GitHubError } from './github'
@@ -187,6 +188,59 @@ test('笔记和习题本的标记（一题一条）也在设备之间同步，�
   // 各自都没有要推的了
   b.tick(23)
   assert.deepEqual([(await a.sync()).pushed, (await b.sync()).pushed], [0, 0])
+  a.close()
+  b.close()
+})
+
+test('AI 配置、追问对话、会话题单也同步：新设备接着就能答题、改配置', async () => {
+  const gh = fake()
+  const a = device(gh)
+  const b = device(gh)
+  await a.configure()
+  await b.configure()
+
+  addSession(a.db, 's1', at(3))
+  a.db
+    .prepare("INSERT INTO session_questions (id, session_id, qid, seq, module, qtype, updated_at) VALUES ('s1:q1', 's1', 'q1', 0, '判断推理', 'single', ?)")
+    .run(at(3))
+  a.db
+    .prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('ai.baseUrl', 'https://api.deepseek.com/v1', ?), ('ai.model', 'deepseek-chat', ?)")
+    .run(at(3), at(3))
+  a.db
+    .prepare("INSERT INTO ai_sessions (id, practice_session_id, qid, created_at, updated_at) VALUES ('ai1', 's1', 'q1', ?, ?)")
+    .run(at(3), at(3))
+  a.db
+    .prepare("INSERT INTO ai_messages (id, ai_session_id, seq, role, content, created_at, updated_at) VALUES ('m1', 'ai1', 0, 'user', '为什么选 C', ?, ?)")
+    .run(at(3), at(3))
+
+  const first = await a.sync()
+  assert.equal(first.pushed, 6)
+
+  // B 第一次同步：配置、题单、对话都齐了，能接着这个会话答题，也能改配置
+  const bFirst = await b.sync()
+  assert.equal(bFirst.pulled, 6)
+  const cfg = getAiConfig(b.db)
+  assert.deepEqual({ baseUrl: cfg.baseUrl, model: cfg.model }, { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' })
+  assert.ok(b.db.prepare("SELECT qid FROM session_questions WHERE session_id = 's1' AND qid = 'q1'").get())
+  assert.equal(
+    (b.db.prepare('SELECT content FROM ai_messages WHERE ai_session_id = ?').get('ai1') as { content: string }).content,
+    '为什么选 C',
+  )
+  addAttempt(b.db, 'a1', 's1', 0, at(21))
+  b.db.prepare("UPDATE app_settings SET value = 'glm-5.3', updated_at = ? WHERE key = 'ai.model'").run(at(21))
+  b.tick(22)
+  assert.equal((await b.sync()).pushed, 2)
+
+  // 回到 A：B 的作答和模型都在
+  a.tick(23)
+  assert.equal((await a.sync()).pulled, 2)
+  assert.equal(count(a.db, 'attempts'), 1)
+  assert.equal(getAiConfig(a.db).model, 'glm-5.3')
+
+  for (const d of [a, b]) {
+    d.tick(24)
+    assert.equal((await d.sync()).pushed, 0)
+  }
   a.close()
   b.close()
 })

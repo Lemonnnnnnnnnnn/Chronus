@@ -49,8 +49,8 @@ export function saveConversationMessage(
     conversationId,
   )?.seq ?? 0
   db.prepare(`
-    INSERT OR IGNORE INTO ai_messages (id, ai_session_id, seq, role, content, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(message.id, conversationId, next, message.role, message.content, message.createdAt)
+    INSERT OR IGNORE INTO ai_messages (id, ai_session_id, seq, role, content, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(message.id, conversationId, next, message.role, message.content, message.createdAt, Date.now())
   db.prepare('UPDATE ai_sessions SET updated_at = ? WHERE id = ?').run(Date.now(), conversationId)
 }

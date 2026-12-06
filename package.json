@@ -1,7 +1,7 @@
 {
   "name": "chronus",
   "productName": "Chronus",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chronus —— 个人公考刷题应用（行测 + 申论）",
   "private": true,
   "type": "module",

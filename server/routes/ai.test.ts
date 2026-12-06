@@ -13,7 +13,7 @@ test('AI 流式回复写入对应题目的会话，笔记按题目保存', async
   db.exec(`
     INSERT INTO attempts (id, session_id, qid, seq, subject, result, updated_at)
     VALUES ('attempt', 'practice', 'question', 0, 'xingce', 'wrong', 1);
-    INSERT INTO app_settings VALUES ('ai.model', 'glm-5.4'), ('ai.effort', 'high');
+    INSERT INTO app_settings (key, value) VALUES ('ai.model', 'glm-5.4'), ('ai.effort', 'high');
   `)
   const bank = {
     ready: true,

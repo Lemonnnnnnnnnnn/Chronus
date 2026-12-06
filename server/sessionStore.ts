@@ -66,7 +66,7 @@ export function getSession(db: DatabaseSync, id: string): SessionRow | null {
   return row<SessionRow>(db, 'SELECT * FROM sessions WHERE id = ? AND deleted = 0', id)
 }
 
-/** 没答完的会话。只列在这台设备上创建的：别的设备创建的会话这里没有题目清单，接不上 */
+/** 没答完的会话。题目清单跟着同步，绝大多数会话都能接着练；还没有清单的（同步未拉到、或旧版本设备创建的）接不上，先不列 */
 export function listActiveSessions(db: DatabaseSync): Session[] {
   return rows<SessionRow>(
     db,

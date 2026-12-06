@@ -15,7 +15,22 @@ test('openAppDb 在空目录里建库并跑完迁移', () => {
   for (const t of ['sessions', 'session_questions', 'attempts', 'favorites', 'notes', 'ai_cache', 'sync_state', 'app_settings', 'ai_sessions', 'ai_messages', 'annotations']) {
     assert.ok(tables.includes(t), `missing table ${t}`)
   }
-  assert.equal(row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 7)
+  assert.equal(row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 8)
+
+  // 迁移 8 之后：session_questions 是单列主键、四张新同步表都有同步列
+  const columnsOf = (t: string) =>
+    rows<{ name: string }>(db, `SELECT name FROM pragma_table_info('${t}') ORDER BY name`).map((r) => r.name)
+  assert.ok(columnsOf('session_questions').includes('id'))
+  for (const t of ['session_questions', 'app_settings', 'ai_sessions', 'ai_messages']) {
+    for (const col of ['updated_at', 'deleted']) assert.ok(columnsOf(t).includes(col), `${t} missing ${col}`)
+  }
+  // 重建后复合唯一约束还在：同一会话同一题一行
+  db.prepare(
+    `INSERT INTO session_questions (id, session_id, qid, seq) VALUES ('s1:q1', 's1', 'q1', 0)`,
+  ).run()
+  assert.throws(() =>
+    db.prepare(`INSERT INTO session_questions (id, session_id, qid, seq) VALUES ('s1:q1-again', 's1', 'q1', 1)`).run(),
+  )
 
   db.prepare(
     'INSERT INTO sessions (id, subject, mode, scope_json, total, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -43,6 +58,6 @@ test('迁移重复执行是幂等的', () => {
   const file = path.join(dir, 'app.db')
   openAppDb(file).close()
   const again = openAppDb(file)
-  assert.equal(row<{ n: number }>(again, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 7)
+  assert.equal(row<{ n: number }>(again, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 8)
   again.close()
 })

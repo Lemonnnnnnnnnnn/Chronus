@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { migrate } from './migrate'
 import type { ApiDeps } from './routes'
+import { pendingLines } from './sync/records'
 import { applyAiConfig, getAiConfig } from './settings'
 
 test('AI reasoning effort 持久化，旧配置使用 low 默认值，非法修改不写入', async () => {
@@ -53,4 +54,21 @@ test('保存时按模型认的档位归一：不认的档位换成最接近的�
   // 取值不合法的请求不写入
   assert.equal((await applyAiConfig(deps, { baseUrl, model: 'glm-5.4', effort: 'ultra' })).ok, false)
   assert.equal(getAiConfig(db).effort, 'medium')
+})
+
+test('AI 配置的每次保存都带着更新时间，能被同步层按记录捕获，主键是 key', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const deps = { db, secrets: { async get() { return null }, async set() {}, async delete() {} } } as unknown as ApiDeps
+
+  assert.equal((await applyAiConfig(deps, { baseUrl: 'https://api.example.com/v1', model: 'study-model', effort: 'low' })).ok, true)
+  const pending = pendingLines(db, 0).filter((l) => l.t === 'app_settings')
+  assert.deepEqual(
+    pending.map((l) => l.id).sort(),
+    ['ai.baseUrl', 'ai.effort', 'ai.model'],
+  )
+  for (const l of pending) {
+    assert.ok(l.u > 0, `记录 ${l.id} 没带更新时间`)
+    assert.ok((l.c as { value: string }).value, `记录 ${l.id} 没带值`)
+  }
 })

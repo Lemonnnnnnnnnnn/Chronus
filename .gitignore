@@ -8,3 +8,4 @@ data/
 Thumbs.db
 .env
 .env.*
+.zcode/

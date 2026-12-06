@@ -23,8 +23,8 @@ export const migrations: { id: number; name: string; sql: string }[] = [
         deleted INTEGER NOT NULL DEFAULT 0
       );
 
-      -- 会话里的题目顺序。创建会话时从题库抄一份模块、题型，之后读会话不再依赖题库；
-      -- 只在生成会话的设备上有意义，不同步。
+      -- 会话里的题目顺序。创建会话时从题库抄一份模块、题型，之后读会话不再依赖题库。
+      -- 原本只有 (session_id, qid) 复合主键、只在本机有意义；迁移 8 重建成单列主键并加同步列，随做题记录同步。
       CREATE TABLE session_questions (
         session_id TEXT NOT NULL,
         qid TEXT NOT NULL,
@@ -103,7 +103,7 @@ export const migrations: { id: number; name: string; sql: string }[] = [
   {
     id: 2,
     name: 'app-settings',
-    // 本机的普通设置（AI 接口地址、模型等）。不同步——同步的只有做题记录和密钥之外没有的东西都不放这
+    // 本机的普通设置（AI 接口地址、模型等）。不是秘密，跟着做题记录一起同步（迁移 8 加了同步要用的列）
     sql: `
       CREATE TABLE app_settings (
         key TEXT PRIMARY KEY,
@@ -197,6 +197,47 @@ export const migrations: { id: number; name: string; sql: string }[] = [
         deleted INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX annotations_qid ON annotations (qid, updated_at) WHERE deleted = 0;
+    `,
+  },
+  {
+    id: 8,
+    name: 'sync-more-tables',
+    // 让新设备开箱即用：AI 配置（app_settings）、追问对话（ai_sessions/ai_messages）、
+    // 会话题目清单（session_questions）也随做题记录一起同步。同步层要求每张表都有
+    // updated_at / deleted，且按单列主键对记录——session_questions 从复合主键重建。
+    // 存量行的 updated_at 统一拨到迁移时刻：pendingLines 按 updated_at > 上次推送 增量推，
+    // 拨过之后老数据会在下一次同步时整体推出去一次。
+    sql: `
+      ALTER TABLE app_settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE app_settings ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+      UPDATE app_settings SET updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000;
+
+      ALTER TABLE ai_sessions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+      UPDATE ai_sessions SET updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000;
+
+      ALTER TABLE ai_messages ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ai_messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+      UPDATE ai_messages SET updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000;
+
+      CREATE TABLE session_questions_new (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        qid TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        module TEXT,
+        category TEXT,
+        qtype TEXT NOT NULL DEFAULT 'single',
+        has_image INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (session_id, qid)
+      );
+      INSERT INTO session_questions_new (id, session_id, qid, seq, module, category, qtype, has_image, updated_at, deleted)
+        SELECT session_id || ':' || qid, session_id, qid, seq, module, category, qtype, has_image,
+               CAST(strftime('%s','now') AS INTEGER) * 1000, 0
+          FROM session_questions;
+      DROP TABLE session_questions;
+      ALTER TABLE session_questions_new RENAME TO session_questions;
     `,
   },
 ]

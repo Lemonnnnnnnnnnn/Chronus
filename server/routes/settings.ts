@@ -20,6 +20,8 @@ export function registerSettings(api: Hono, deps: ApiDeps): void {
   api.put('/settings/ai', async (c) => {
     const r = await applyAiConfig(deps, await c.req.json().catch(() => ({})))
     if (!r.ok) return c.json({ error: r.error, message: r.message }, 400)
+    // 配置跟着记录走：保存完让同步尽快把它带去别的设备
+    deps.sync.notify()
     return c.json({ ai: await ai() })
   })
 
