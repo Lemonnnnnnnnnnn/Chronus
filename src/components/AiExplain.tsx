@@ -5,17 +5,24 @@ import type { AttemptView } from '../../shared/types'
 
 const AiContent = lazy(() => import('./AiContent'))
 
+/** 「解析」标题行里的小入口，点开弹窗和 AI 对话 */
 export default function AiExplain(props: { sessionId: string; attempt: AttemptView }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [large, setLarge] = useState(false)
   const [opened, setOpened] = useState(false)
   return (
-    <section className={styles.ai}>
-      <button type="button" className={styles.trigger} onClick={() => {
-        setOpened(true)
-        dialog.current?.showModal()
-      }}>
-        <span className={styles.mark} aria-hidden>AI</span> <span className={styles.title}>AI 解析</span><span className={styles.go}>打开 →</span>
+    <>
+      <button
+        type="button"
+        className={styles.inlineTrigger}
+        title="就这道题和 AI 对话"
+        onClick={() => {
+          setOpened(true)
+          dialog.current?.showModal()
+        }}
+      >
+        <span className={styles.mark} aria-hidden>AI</span>
+        AI 解析
       </button>
       <dialog ref={dialog} data-lightbox className={large ? styles.dialogLarge : styles.dialog} aria-label="AI 解析">
         <header className={styles.dialogHeader}>
@@ -31,6 +38,6 @@ export default function AiExplain(props: { sessionId: string; attempt: AttemptVi
           {opened && <Suspense fallback={<p role="status">正在加载 AI 解析…</p>}><AiContent {...props} /></Suspense>}
         </div>
       </dialog>
-    </section>
+    </>
   )
 }

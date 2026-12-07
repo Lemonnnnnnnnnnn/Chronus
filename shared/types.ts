@@ -391,6 +391,8 @@ export interface ModelEfforts {
 
 export interface AiConversationMessage {
   id: string
+  /** 在会话里的顺序，从小到大；前端不展示，服务端判断「重发 = 重新生成」要用 */
+  seq: number
   role: 'user' | 'assistant'
   content: string
   createdAt: number

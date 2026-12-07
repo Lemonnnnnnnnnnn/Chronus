@@ -10,7 +10,8 @@ import { htmlToText, imageFileName } from '../ai/html'
 import { createImageReader, type PngImage } from '../ai/images'
 import { AiNotConfiguredError, AI_KEY_NAME, getCached, inputHash, runTask, type AiDeps, type AiTask } from '../ai/service'
 import { getAiConfig, type AiConfig } from '../settings'
-import { getConversation, saveConversationMessage } from '../ai/conversations'
+import { deleteMessagesAfter, getConversation, saveConversationMessage } from '../ai/conversations'
+import { newId } from '../ids'
 import { aiProviderOptions, createAiModel, generateAiText, toModelMessages } from '../ai/sdk'
 import { XINGCE_EXPLAIN, type ExplainInput } from '../ai/tasks/xingce-explain'
 import { XINGCE_ASK } from '../ai/tasks/xingce-ask'
@@ -177,13 +178,18 @@ export function registerAi(api: Hono, deps: ApiDeps): void {
     if (!apiKey) return c.json({ error: 'ai_not_configured' }, 403)
 
     const conversation = getConversation(deps.db, sessionId, qid)
-    const sentAt = Date.now()
-    saveConversationMessage(deps.db, conversation.id, {
-      id: latest.id,
-      role: 'user',
-      content: question,
-      createdAt: sentAt,
-    })
+    // 同一条提问被重发（同 id）：客户端在重新生成，或上次发送失败后重试；新提问则正常落库
+    const resend = conversation.messages.find((message) => message.id === latest.id)
+    if (resend) {
+      deleteMessagesAfter(deps.db, conversation.id, resend.seq)
+    } else {
+      saveConversationMessage(deps.db, conversation.id, {
+        id: latest.id,
+        role: 'user',
+        content: question,
+        createdAt: Date.now(),
+      })
+    }
 
     try {
       const images = (await Promise.all(loaded.context.imageNames.slice(0, MAX_IMAGES).map(readImage))).filter(
@@ -195,7 +201,10 @@ export function registerAi(api: Hono, deps: ApiDeps): void {
         images: images.map((img) => img.data),
       })
       const [system, current] = toModelMessages(facts)
-      const history = conversation.messages.slice(-30).filter((message) => message.id !== latest.id)
+      // 重新生成时只带这条提问之前的记录当历史，别把刚作废的回答发给模型
+      const history = conversation.messages
+        .filter((message) => message.id !== latest.id && (!resend || message.seq <= resend.seq))
+        .slice(-30)
       const prompt = [...history.map(({ role, content }) => ({ role, content })), current!]
       const sdk = { apiKey, endpoint: cfg.endpoint, fetchImpl: deps.fetchImpl, reasoningEffort: effort }
       const response = streamText({
@@ -210,6 +219,8 @@ export function registerAi(api: Hono, deps: ApiDeps): void {
       return response.toUIMessageStreamResponse({
         originalMessages: rawMessages as UIMessage[],
         sendReasoning: false,
+        // 不指定的话响应消息没有 id，历史库里所有回答都撞同一个空串主键，第二条起存不进去
+        generateMessageId: () => newId(),
         onError: () => 'AI 回复失败，请检查服务配置后重试',
         onEnd: ({ responseMessage: assistant, isAborted }) => {
           if (isAborted) return

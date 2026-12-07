@@ -43,7 +43,7 @@
   background: rgb(0 0 0 / 40%);
 }
 
-/* header 固定在顶部，长内容只在 body 里滚动 */
+/* header 固定在顶部；body 是 flex 列，弹窗拖多大内容就铺多满，长内容只在各自区域里滚 */
 .dialogHeader {
   display: flex;
   flex-shrink: 0;
@@ -60,8 +60,47 @@
 .dialogBody {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   padding: 20px 24px;
+}
+
+/* 弹窗内容根节点：解析正文和对话区弹性分配高度，不留底部空白；
+   外层的虚线顶边在这里是多余的（弹窗标题栏已有实线） */
+.dialogBody > .ai {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.dialogBody > .ai > .head {
+  flex-shrink: 0;
+}
+
+/* 解析正文：空间不够时收缩、内部滚动，不把对话区挤出去 */
+.dialogBody > .ai > .body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 对话区是第一个孩子时（没生成过解析），它的虚线顶边也多余；
+   跟在解析正文后面时保留，作为两个区域的分隔 */
+.dialogBody > .ai > .ask:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 对话区：弹窗有多余高度就归它 */
+.dialogBody > .ai > .ask {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .iconBtn {
@@ -172,8 +211,7 @@
   }
 }
 
-.head,
-.trigger {
+.head {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -209,51 +247,32 @@
   white-space: nowrap;
 }
 
-/* ---------- 入口：点了才生成 ---------- */
-.trigger .mark,
-.trigger .title {
+/* ---------- 解析标题行里的小入口 ---------- */
+.inlineTrigger {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+  padding: 2px 0 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  transition: color 0.12s ease;
+}
+
+.inlineTrigger .mark {
   transition:
     border-color 0.12s ease,
     color 0.12s ease;
 }
 
-.trigger:hover .mark {
+.inlineTrigger:hover {
+  color: var(--accent);
+}
+
+.inlineTrigger:hover .mark {
   border-color: var(--accent);
-  color: var(--accent);
-}
-
-.trigger:hover .title {
-  color: var(--accent);
-}
-
-.hint {
-  overflow: hidden;
-  color: var(--ink-3);
-  font-size: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.go {
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.trigger:hover .go {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.hintLink {
-  color: var(--ink-3);
-  font-size: 14px;
-  text-decoration: none;
-}
-
-.hintLink:hover {
   color: var(--accent);
 }
 
@@ -409,19 +428,31 @@
 
 .askForm {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
-  align-items: center;
+  align-items: flex-end;
+}
+
+/* 提问按钮和单行输入框同高（36px）：多行时靠 flex-end 贴底 */
+.askForm :global(.btn--sm) {
+  height: 36px;
 }
 
 .askInput {
   flex: 1;
-  height: 36px;
+  min-height: 36px;
+  max-height: 132px;
   min-width: 0;
-  padding: 0 12px;
+  /* 垂直内边距 6px：36px 减去它和边框要装得下 21px 行高，否则会挤出滚动条 */
+  padding: 6px 12px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
+  font: inherit;
   font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  overflow-y: auto;
 }
 
 .askInput::placeholder {
@@ -432,6 +463,31 @@
   border-color: var(--accent);
   outline: none;
   box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* 对话记录视口：弹性填满对话区，把提问框压到底部；贴底时自动跟随新输出 */
+.askLog {
+  flex: 1 1 auto;
+  min-height: 96px;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+/* 还没有对话时，留白中间给一行低调的说明，免得整块看着像没渲染 */
+.askLog:empty {
+  display: flex;
+}
+
+.askLog:empty::before {
+  content: '还没有对话，在下面提问就好';
+  margin: auto;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.askLog .askEntry:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .askEntry {
@@ -459,8 +515,9 @@
   color: var(--ink-2);
 }
 
-.askA > span:last-child {
-  white-space: pre-wrap;
+.askQ p,
+.askA p {
+  margin: 0;
 }
 
 .askTag {
@@ -499,6 +556,38 @@
   font-size: 13px;
 }
 
+.askLoading button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.askLoading button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 复制 / 重新生成：一行小字，缩进和正文对齐 */
+.askActions {
+  display: flex;
+  gap: 12px;
+  padding-left: 28px;
+}
+
+.askActions button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.askActions button:hover {
+  color: var(--accent);
+}
+
 .askErr {
   display: flex;
   gap: 10px;
@@ -506,4 +595,22 @@
   color: var(--bad);
   font-size: 13px;
   line-height: 1.6;
+}
+
+.askErr p {
+  margin: 0;
+}
+
+.askErr button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.askErr button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

@@ -882,6 +882,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         <div className={styles.expHead}>
           <span className="label">解析</span>
           {reveal.verified && <span className={styles.badge}>答案已核验</span>}
+          {/* key 带组件前缀：两处都用 qid 会造成兄弟 key 重复，切题时 React 匹配错乱、旧节点残留 */}
+          {attempt && <AiExplain key={`ai-${question.qid}`} sessionId={id} attempt={attempt} />}
         </div>
         {doubt && <p className={styles.doubt}>{doubt}</p>}
         <RichText
@@ -894,9 +896,6 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           onRemove={annotations.remove}
         />
       </section>
-
-      {/* key 带组件前缀：两处都用 qid 会造成兄弟 key 重复，切题时 React 匹配错乱、旧节点残留 */}
-      {attempt && <AiExplain key={`ai-${question.qid}`} sessionId={id} attempt={attempt} />}
 
       <QuestionNote key={`note-${question.qid}`} qid={question.qid} />
       {reveal.deep && (

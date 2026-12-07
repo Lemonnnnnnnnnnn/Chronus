@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useChat } from '@ai-sdk/react'
-import { DefaultChatTransport, isTextUIPart } from 'ai'
+import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
 import { Streamdown } from 'streamdown'
 import { math } from '@streamdown/math'
 import 'streamdown/styles.css'
@@ -19,16 +19,11 @@ type State =
   | { status: 'error'; message: string; notConfigured: boolean }
 
 
-function pitch(attempt: AttemptView): string {
-  if (attempt.result === 'timeout') return '讲讲这道题从哪里入手'
-  if (attempt.result === 'correct') return '答对了，讲讲怎样做得更快'
-  return `讲讲你选的 ${attempt.chosen ?? '—'} 为什么不对`
-}
-
 export default function AiContent({ sessionId, attempt }: { sessionId: string; attempt: AttemptView }) {
   const [state, setState] = useState<State>({ status: 'idle' })
   const [configured, setConfigured] = useState(true)
   const [askText, setAskText] = useState('')
+  const [copiedId, setCopiedId] = useState('')
 
   const qid = attempt.qid
   const [historyReady, setHistoryReady] = useState(false)
@@ -38,8 +33,27 @@ export default function AiContent({ sessionId, attempt }: { sessionId: string; a
     prepareSendMessagesRequest: ({ messages }) => ({ body: { sessionId, qid, messages: messages.slice(-1) } }),
     fetch: apiFetch,
   }), [sessionId, qid])
-  const { messages, setMessages, sendMessage, status, error, stop } = useChat({ transport })
+  const { messages, setMessages, sendMessage, regenerate, clearError, status, error, stop } = useChat({ transport })
   const asking = status === 'submitted' || status === 'streaming'
+
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const logRef = useRef<HTMLDivElement>(null)
+  // 只有本来就贴着对话底部，新输出到达时才自动跟随滚动
+  const pinned = useRef(true)
+
+  // 输入框随内容长高，到上限后内部滚动
+  useEffect(() => {
+    const el = areaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`
+  }, [askText])
+
+  // 新消息（含流式增量）到达时贴底跟随，往上翻历史时不打扰
+  useEffect(() => {
+    const el = logRef.current
+    if (el && pinned.current) el.scrollTop = el.scrollHeight
+  }, [messages, error])
   useEffect(() => {
     let cancelled = false
     api.get<AiConversation>(`/api/ai/conversation?sessionId=${encodeURIComponent(sessionId)}&qid=${encodeURIComponent(qid)}`).then(
@@ -89,12 +103,33 @@ export default function AiContent({ sessionId, attempt }: { sessionId: string; a
     }
   }
 
-  const submitAsk = async (e: FormEvent) => {
+  const submitAsk = async (e: SyntheticEvent) => {
     e.preventDefault()
     const q = askText.trim()
     if (!q || !historyReady || asking) return
     setAskText('')
+    pinned.current = true
+    if (error) clearError()
     await sendMessage({ text: q })
+  }
+
+  const textOf = (message: UIMessage) => message.parts.filter(isTextUIPart).map((part) => part.text).join('')
+
+  const copyMessage = async (message: UIMessage) => {
+    try {
+      await navigator.clipboard.writeText(textOf(message))
+      setCopiedId(message.id)
+      setTimeout(() => setCopiedId((cur) => (cur === message.id ? '' : cur)), 1600)
+    } catch {
+      /* 剪贴板不可用就作罢 */
+    }
+  }
+
+  /** 重新生成 / 失败重试都走 regenerate：客户端截掉末尾回答重发原提问，服务端按同 id 重发作废旧回答 */
+  const redo = () => {
+    clearError()
+    pinned.current = true
+    void regenerate()
   }
 
   const head = (
@@ -107,37 +142,77 @@ export default function AiContent({ sessionId, attempt }: { sessionId: string; a
   /** 提问框 + 问答记录：配置了接口就有，不依赖讲解是否生成过 */
   const askBox = configured ? (
     <div className={styles.ask}>
+      {historyError && <p role="alert">{historyError}</p>}
+      <div className={styles.askLog} ref={logRef} onScroll={() => {
+        const el = logRef.current
+        if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
+      }}>
+        {messages.map((message) => {
+          const last = message.id === messages.at(-1)?.id
+          return (
+            <div key={message.id} className={styles.askEntry}>
+              <div className={message.role === 'user' ? styles.askQ : styles.askA}>
+                <span className={`${styles.askTag} ${message.role === 'user' ? styles.tagQ : styles.tagA}`}>
+                  {message.role === 'user' ? '你' : 'AI'}
+                </span>
+                {message.role === 'assistant'
+                  ? <div className={styles.markdown}>
+                      <Streamdown plugins={{ math }} isAnimating={asking && last}>
+                        {textOf(message)}
+                      </Streamdown>
+                    </div>
+                  : <p>{textOf(message)}</p>}
+              </div>
+              {message.role === 'assistant' && !asking && (
+                <div className={styles.askActions}>
+                  <button type="button" onClick={() => void copyMessage(message)}>
+                    {copiedId === message.id ? '已复制' : '复制'}
+                  </button>
+                  {last && <button type="button" onClick={redo}>重新生成</button>}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {asking && (
+          <div className={styles.askLoading} role="status">
+            <i className={styles.cursor} aria-hidden />
+            AI 正在回答
+            <button type="button" onClick={() => void stop()}>停止</button>
+          </div>
+        )}
+        {error && (
+          <div className={styles.askErr} role="alert">
+            <span className={`${styles.askTag} ${styles.tagErr}`}>!</span>
+            <p>{error.message}</p>
+            <button type="button" onClick={redo}>重试</button>
+          </div>
+        )}
+      </div>
       <form className={styles.askForm} onSubmit={(e) => void submitAsk(e)}>
-        <input
+        <textarea
+          ref={areaRef}
           className={styles.askInput}
-          type="text"
+          rows={1}
           value={askText}
           maxLength={500}
           spellCheck={false}
           aria-label="就这道题提问"
-          placeholder="就这道题随便问点什么，回车发送"
+          placeholder="就这道题随便问点什么，Enter 发送，Shift+Enter 换行"
           onChange={(e) => setAskText(e.target.value)}
+          onKeyDown={(e) => {
+            // 中文输入法选词的 Enter 不算发送
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void submitAsk(e)
+            }
+          }}
         />
         <button type="submit" className="btn btn--sm" disabled={!historyReady || !askText.trim() || asking}>
           <SendHorizontal size={13} strokeWidth={1.75} aria-hidden />
           提问
         </button>
       </form>
-
-      {(historyError || error) && <p role="alert">{historyError || error?.message}</p>}
-      {messages.map((message) => (
-        <div key={message.id} className={styles.askEntry}>
-          <strong>{message.role === 'user' ? '你' : 'AI'}</strong>
-          {message.role === 'assistant'
-            ? <div className={styles.markdown}>
-                <Streamdown plugins={{ math }} isAnimating={asking && message.id === messages.at(-1)?.id}>
-                  {message.parts.filter(isTextUIPart).map((part) => part.text).join('')}
-                </Streamdown>
-              </div>
-            : <p>{message.parts.filter(isTextUIPart).map((part) => part.text).join('')}</p>}
-        </div>
-      ))}
-      {asking && <button type="button" className="btn btn--sm" onClick={() => void stop()}>停止生成</button>}
     </div>
   ) : null
 
@@ -211,16 +286,9 @@ export default function AiContent({ sessionId, attempt }: { sessionId: string; a
             </div>
           </div>
         </>
-      ) : configured ? (
-        <button type="button" className={styles.trigger} onClick={() => void generate()}>
-          <Mark />
-          <span className={styles.title}>AI 解析</span>
-          <span className={styles.hint}>{pitch(attempt)}</span>
-          <span className={styles.go}>生成 →</span>
-        </button>
-      ) : (
+      ) : !configured ? (
         <a href="#/settings">去设置里配置 AI →</a>
-      )}
+      ) : null}
       {configured && state.status !== 'loading' && askBox}
     </section>
   )
