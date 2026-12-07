@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dices, Play, SlidersHorizontal } from 'lucide-react'
 import type { LimitKind, QType } from '../../shared/types'
-import type { AttemptRecord, BankInfo, Overview, Session, SessionDetail } from '../../shared/types'
+import type { AttemptRecord, BankInfo, Overview, Session, SessionDetail, SessionPage } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
@@ -47,6 +47,7 @@ let cachedBank: BankInfo | null = null
 let cachedOverview: Overview | null = null
 let cachedRecent: AttemptRecord[] | null = null
 let cachedActive: Session[] | null = null
+let cachedGroups: SessionPage | null = null
 // 范围→可出题数的缓存，按查询串存；换题库才清
 const matchCache = new Map<string, MatchInfo>()
 
@@ -57,6 +58,7 @@ export default function HomeView() {
   const [overview, setOverview] = useState<Overview | null>(cachedOverview)
   const [recent, setRecent] = useState<AttemptRecord[] | null>(cachedRecent)
   const [recentError, setRecentError] = useState<string | null>(null)
+  const [groups, setGroups] = useState<SessionPage | null>(cachedGroups)
   const [active, setActive] = useState<Session[]>(cachedActive ?? [])
   const [config, setConfig] = useState<SessionConfig>(() => loadConfig())
   // 上次问过的范围直接用旧数起：首帧就是数好的，不闪「正在数范围内的题」
@@ -89,6 +91,13 @@ export default function HomeView() {
         setRecent(r.attempts)
       },
       (err: unknown) => setRecentError(describeError(err)),
+    )
+    api.get<SessionPage>('/api/sessions/done?limit=5').then(
+      (r) => {
+        cachedGroups = r
+        setGroups(r)
+      },
+      () => {},
     )
     api.get<Overview>('/api/overview').then(
       (o) => {
@@ -263,6 +272,40 @@ export default function HomeView() {
             </ul>
           </section>
         )}
+        <section className={styles.section + ' card'} aria-label="最近题组">
+          <h2 className="label">最近题组</h2>
+          {groups?.groups.length ? (
+            <ul className={styles.resumeList}>
+              {groups.groups.map((g) => (
+                <li key={g.session.id}>
+                  <button
+                    type="button"
+                    className={styles.resume}
+                    title="回到这一组的第 1 题回看"
+                    onClick={() => navigate(`/practice/${g.session.id}/1`)}
+                  >
+                    <span>
+                      <span className={styles.resumeTitle}>{describeScope(g.session)}</span>
+                      <span className={styles.resumeSub}>
+                        {g.modules.length ? g.modules.join(' · ') : '混合练习'} · {g.session.total} 题 · 答对{' '}
+                        <span className="num">{g.session.correct}</span>
+                      </span>
+                      <span className={styles.resumeSub}>{formatAgo(g.session.endedAt ?? g.session.startedAt)}</span>
+                    </span>
+                    <span className={styles.resumeGo}>回看 →</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={styles.resumeSub}>{groups ? '还没有做过的题组' : '正在加载…'}</p>
+          )}
+          {groups?.groups.length ? (
+            <a className={styles.recentAll} href="#/history/list?tab=groups">
+              全部题组 →
+            </a>
+          ) : null}
+        </section>
         <section className={styles.section + ' card'} aria-label="最近答题">
           <h2 className="label">最近答题</h2>
           {recentError ? <p role="alert">{recentError}</p> : recent?.length ? (

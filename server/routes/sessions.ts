@@ -5,7 +5,7 @@ import { newId } from '../ids'
 import { pickPaperQuestions, pickQuestions } from '../selection'
 import type { Session, SessionDetail, SessionScope } from '../../shared/types'
 import type { ApiDeps } from './index'
-import { finishSession, getSession, listActiveSessions, listRecentSessions, sessionDetail } from '../sessionStore'
+import { finishSession, getSession, listActiveSessions, listDoneSessions, sessionDetail } from '../sessionStore'
 
 const CreateSession = z.object({
   subject: z.enum(['xingce', 'shenlun']),
@@ -42,9 +42,18 @@ interface MetaRow {
 
 /** 会话：组卷、查看、继续未完成的、结束 */
 export function registerSessions(api: Hono, deps: ApiDeps): void {
+  const SessionListQuery = z.object({
+    limit: z.coerce.number().int().min(1).max(50).catch(10),
+    offset: z.coerce.number().int().min(0).catch(0),
+  })
+
   api.get('/sessions/active', (c) => c.json({ sessions: listActiveSessions(deps.db) }))
 
-  api.get('/sessions/recent', (c) => c.json({ sessions: listRecentSessions(deps.db) }))
+  /** 已结束的练习（题组）：首页的「最近题组」和历史页的「按题组」都用它 */
+  api.get('/sessions/done', (c) => {
+    const q = SessionListQuery.parse({ limit: c.req.query('limit') ?? undefined, offset: c.req.query('offset') ?? undefined })
+    return c.json(listDoneSessions(deps.db, q.limit, q.offset))
+  })
 
   api.post('/sessions', async (c) => {
     const parsed = CreateSession.safeParse(await c.req.json().catch(() => ({})))

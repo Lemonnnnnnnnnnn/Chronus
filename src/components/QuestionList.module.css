@@ -636,3 +636,78 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 历史页的视图切换：按题 / 按题组 ---------- */
+.seg {
+  display: inline-flex;
+  gap: 0;
+  margin-left: 12px;
+  border: 1px solid var(--line-strong);
+}
+
+.seg button {
+  padding: 4px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.seg button + button {
+  border-left: 1px solid var(--line-strong);
+}
+
+.seg button:hover {
+  color: var(--accent);
+}
+
+.segOn,
+.segOn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------- 题组行：点进该组的第 1 题回看 ---------- */
+.groupRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  padding: 13px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.groupRow:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.groupRowTitle {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupRowMeta {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.groupRowGo {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}

@@ -118,6 +118,17 @@ export interface Session {
   correct: number
 }
 
+/** 已结束的练习会话（题组），列表展示用：带上这组涉及的模块（按卷面顺序去重） */
+export interface SessionGroup {
+  session: Session
+  modules: string[]
+}
+
+export interface SessionPage {
+  groups: SessionGroup[]
+  total: number
+}
+
 export interface SessionQuestionMeta {
   qid: string
   seq: number

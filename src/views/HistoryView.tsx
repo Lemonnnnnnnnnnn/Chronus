@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, Trash2 } from 'lucide-react'
-import type { AttemptPage, AttemptStat, BankInfo } from '../../shared/types'
+import type { AttemptPage, AttemptStat, BankInfo, SessionPage } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import QuestionRow from '../components/QuestionRow'
@@ -8,8 +8,9 @@ import QuestionGroups from '../components/QuestionGroups'
 import SideFilters, { type QuestionFilter } from '../components/SideFilters'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
+import { describeScope } from '../lib/config'
 import { useFilter } from '../lib/filters'
-import { formatCount, formatDuration, formatPercent } from '../lib/format'
+import { formatAgo, formatCount, formatDuration, formatPercent } from '../lib/format'
 import { setNavNeighbors } from '../lib/listNav'
 import { groupByModule } from '../lib/group'
 import { parseLibraryRoute, useHashPath } from '../lib/router'
@@ -18,6 +19,9 @@ import listStyles from '../components/QuestionList.module.css'
 
 /** 一页多少条 */
 const PAGE_SIZE = 50
+
+/** 题组视图一页多少条 */
+const GROUP_PAGE_SIZE = 20
 
 /**
  * 每个查询的作答列表在内存里留一份：从题目详情返回时先用它立即画出页面，再静默刷新。
@@ -96,6 +100,12 @@ export default function HistoryView() {
   const [confirming, setConfirming] = useState(false)
   // 侧栏筛选存在内存里：进题目详情再回来还是上次的样子，重启应用回到「不限」
   const [filter, setFilter] = useFilter('history')
+  // 列表的两种视图：按题（每次作答）/ 按题组（一次练习）。深链 ?tab=groups 直达题组
+  const [tab, setTab] = useState<'questions' | 'groups'>(route.tab === 'groups' ? 'groups' : 'questions')
+  const [groupPage, setGroupPage] = useState<SessionPage | null>(null)
+  const [groupLoading, setGroupLoading] = useState(false)
+  // 只认最后一次发出的请求的结果
+  const groupSeq = useRef(0)
   // 只认最后一次发出的请求的结果
   const seq = useRef(0)
   // 删除后强制重新拉取（缓存里还有旧数据）
@@ -173,6 +183,50 @@ export default function HistoryView() {
     setConfirming(false)
   }
 
+  /** 切视图时退出删除模式，免得浮着的删除条盖在题组列表上 */
+  const switchTab = (next: 'questions' | 'groups'): void => {
+    setTab(next)
+    setDeleteMode(false)
+    setSelected(new Set())
+    setConfirming(false)
+    setError(null)
+  }
+
+  // 题组列表只在第一次进这个视图时拉，切回来直接用已有的数据
+  useEffect(() => {
+    if (tab !== 'groups' || groupPage !== null) return
+    const my = ++groupSeq.current
+    setGroupLoading(true)
+    api.get<SessionPage>(`/api/sessions/done?limit=${GROUP_PAGE_SIZE}`).then(
+      (r) => {
+        if (my !== groupSeq.current) return
+        setGroupPage(r)
+        setGroupLoading(false)
+      },
+      (err: unknown) => {
+        if (my !== groupSeq.current) return
+        setError(describeError(err))
+        setGroupLoading(false)
+      },
+    )
+    // groupPage 有意不进依赖：已有数据就不重拉
+  }, [tab])
+
+  const moreGroups = async (): Promise<void> => {
+    if (!groupPage || groupLoading) return
+    const my = ++groupSeq.current
+    setGroupLoading(true)
+    try {
+      const r = await api.get<SessionPage>(`/api/sessions/done?limit=${GROUP_PAGE_SIZE}&offset=${groupPage.groups.length}`)
+      if (my !== groupSeq.current) return
+      setGroupPage({ groups: [...groupPage.groups, ...r.groups], total: r.total })
+    } catch (err) {
+      if (my === groupSeq.current) setError(describeError(err))
+    } finally {
+      if (my === groupSeq.current) setGroupLoading(false)
+    }
+  }
+
   /** 两步确认的浮钮：第一下变红，再一下才删 */
   const confirmDelete = (): void => {
     if (confirming) void removeIds([...selected])
@@ -211,6 +265,10 @@ export default function HistoryView() {
   }
 
   const attempts = page?.attempts ?? []
+  const sessionGroups = groupPage?.groups ?? []
+  const groupLeft = groupPage ? groupPage.total - groupPage.groups.length : 0
+  // 题组视图只在没钻进某块的列表上提供：题组不按模块筛选，钻进去的上下文对它没意义
+  const canGroup = drill !== null && !route.modules.length && !route.categories.length
   const stems = useStems(attempts.map((a) => a.qid))
   const left = page ? page.total - page.attempts.length : 0
   const rank = (module: string): number => bank?.modules.findIndex((m) => m.module === module) ?? -1
@@ -338,17 +396,39 @@ export default function HistoryView() {
                 </button>
                 <h1 className={listStyles.title}>{level2Title}</h1>
                 <span className={`${listStyles.sub} num`}>{page ? `共 ${formatCount(page.total)} 次` : '正在加载…'}</span>
+                {canGroup && (
+                  <div className={listStyles.seg} role="tablist" aria-label="历史视图">
+                    <button
+                      type="button"
+                      className={tab === 'questions' ? listStyles.segOn : undefined}
+                      aria-pressed={tab === 'questions'}
+                      onClick={() => switchTab('questions')}
+                    >
+                      按题
+                    </button>
+                    <button
+                      type="button"
+                      className={tab === 'groups' ? listStyles.segOn : undefined}
+                      aria-pressed={tab === 'groups'}
+                      onClick={() => switchTab('groups')}
+                    >
+                      按题组
+                    </button>
+                  </div>
+                )}
                 <span className={listStyles.spacer} />
-                <button
-                  type="button"
-                  className={`${listStyles.deleteToggle}${deleteMode ? ` ${listStyles.deleteOn}` : ''}`}
-                  aria-pressed={deleteMode}
-                  title={deleteMode ? '退出删除模式' : '删除作答记录：点卡片选中，可多选'}
-                  onClick={toggleDeleteMode}
-                >
-                  <Trash2 size={14} strokeWidth={1.75} aria-hidden />
-                  {deleteMode ? '退出删除' : '删除'}
-                </button>
+                {tab === 'questions' && (
+                  <button
+                    type="button"
+                    className={`${listStyles.deleteToggle}${deleteMode ? ` ${listStyles.deleteOn}` : ''}`}
+                    aria-pressed={deleteMode}
+                    title={deleteMode ? '退出删除模式' : '删除作答记录：点卡片选中，可多选'}
+                    onClick={toggleDeleteMode}
+                  >
+                    <Trash2 size={14} strokeWidth={1.75} aria-hidden />
+                    {deleteMode ? '退出删除' : '删除'}
+                  </button>
+                )}
               </div>
 
               {error && (
@@ -357,7 +437,44 @@ export default function HistoryView() {
                 </p>
               )}
 
-              {attempts.length === 0 ? (
+              {tab === 'groups' ? (
+                sessionGroups.length === 0 ? (
+                  <p className={listStyles.empty} role="status">
+                    {groupLoading ? '正在加载…' : '还没有做过的题组。'}
+                  </p>
+                ) : (
+                  <>
+                    <ul className={listStyles.plainList}>
+                      {sessionGroups.map((g) => (
+                        <li key={g.session.id}>
+                          <button
+                            type="button"
+                            className={listStyles.groupRow}
+                            title="回到这一组的第 1 题回看"
+                            onClick={() => navigate(`/practice/${g.session.id}/1`)}
+                          >
+                            <span>
+                              <span className={listStyles.groupRowTitle}>{describeScope(g.session)}</span>
+                              <span className={listStyles.groupRowMeta}>
+                                {g.modules.length ? g.modules.join(' · ') : '混合练习'} · {g.session.total} 题 · 答对{' '}
+                                <span className="num">{g.session.correct}</span> · {formatAgo(g.session.endedAt ?? g.session.startedAt)}
+                              </span>
+                            </span>
+                            <span className={listStyles.groupRowGo}>回看 →</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {groupLeft > 0 && (
+                      <div className={listStyles.more}>
+                        <button type="button" className="btn" disabled={groupLoading} onClick={() => void moreGroups()}>
+                          {groupLoading ? '正在加载…' : `加载更多（还有 ${formatCount(groupLeft)} 组）`}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )
+              ) : attempts.length === 0 ? (
                 <p className={listStyles.empty} role="status">
                   {loading ? '正在加载…' : '这个范围里没有作答记录。'}
                 </p>
@@ -399,7 +516,7 @@ export default function HistoryView() {
           )}
         </main>
 
-        {deleteMode && selected.size > 0 && (
+        {tab === 'questions' && deleteMode && selected.size > 0 && (
           <div className={listStyles.floatDelete}>
             <button type="button" className={confirming ? `${listStyles.floatBtn} ${listStyles.floatBtnArm}` : listStyles.floatBtn} onClick={confirmDelete}>
               {confirming ? `再点一下：删除所选 ${formatCount(selected.size)} 条` : `删除所选 ${formatCount(selected.size)} 条`}

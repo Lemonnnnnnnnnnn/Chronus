@@ -74,6 +74,8 @@ export interface LibraryRoute {
   list: boolean
   modules: string[]
   categories: string[]
+  /** 历史列表的另一种视图：按题组。深链从 ?tab=groups 进来（只有历史有这个视图） */
+  tab?: 'groups'
 }
 
 export function parseLibraryRoute(path: string, name: 'wrong' | 'starred' | 'history'): LibraryRoute {
@@ -86,5 +88,6 @@ export function parseLibraryRoute(path: string, name: 'wrong' | 'starred' | 'his
     list: seg[1] === 'list' || seg[0] === 'book',
     modules: qs.getAll('modules'),
     categories: qs.getAll('categories'),
+    tab: name === 'history' && qs.get('tab') === 'groups' ? 'groups' : undefined,
   }
 }

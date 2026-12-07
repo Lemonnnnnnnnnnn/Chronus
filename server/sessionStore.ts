@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from './db'
-import type { AttemptResult, AttemptView, QType, Session, SessionDetail, SessionQuestionMeta } from '../shared/types'
+import type { AttemptResult, AttemptView, QType, Session, SessionDetail, SessionGroup, SessionPage, SessionQuestionMeta } from '../shared/types'
 
 /** 会话与作答记录的读写。界面需要的数据形状在这里一次拼好，路由里只做参数校验和状态判断。 */
 
@@ -77,13 +77,39 @@ export function listActiveSessions(db: DatabaseSync): Session[] {
   ).map((r) => toSession(db, r))
 }
 
-export function listRecentSessions(db: DatabaseSync): Session[] {
-  return rows<SessionRow>(db, `
-    SELECT s.* FROM sessions s
+/** 已结束的练习会话（题组），新的在前；带着每组涉及的模块清单给列表展示，另有总数好翻页 */
+export function listDoneSessions(db: DatabaseSync, limit: number, offset: number): SessionPage {
+  const where = `
     WHERE s.deleted = 0 AND s.status IN ('done', 'abandoned')
       AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.id AND a.deleted = 0)
-    ORDER BY COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT 5
-  `).map((s) => toSession(db, s))
+  `
+  const total = row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM sessions s ${where}`)?.n ?? 0
+  const sessions = rows<SessionRow>(
+    db,
+    `SELECT s.* FROM sessions s ${where} ORDER BY COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT ? OFFSET ?`,
+    limit,
+    offset,
+  ).map((s) => toSession(db, s))
+
+  // 每组涉及的模块，按卷面顺序去重。一页一次查询带出来，避免每行再查一次
+  const ids = sessions.map((s) => s.id)
+  const modulesOf = new Map<string, string[]>()
+  const collect = (list: { session_id: string; module: string }[]): void => {
+    for (const r of list) {
+      const acc = modulesOf.get(r.session_id) ?? []
+      if (!acc.includes(r.module)) acc.push(r.module)
+      modulesOf.set(r.session_id, acc)
+    }
+  }
+  if (ids.length) {
+    collect(rows(db, `SELECT session_id, module FROM session_questions WHERE session_id IN (${ids.map(() => '?').join(',')}) AND module IS NOT NULL ORDER BY seq`, ...ids))
+  }
+  // 别的设备创建的会话没有题目清单，模块从作答记录里来
+  const missing = ids.filter((id) => !modulesOf.has(id))
+  if (missing.length) {
+    collect(rows(db, `SELECT session_id, module FROM attempts WHERE session_id IN (${missing.map(() => '?').join(',')}) AND module IS NOT NULL AND deleted = 0 ORDER BY seq`, ...missing))
+  }
+  return { groups: sessions.map((s) => ({ session: s, modules: modulesOf.get(s.id) ?? [] })), total }
 }
 
 export function questionsInSession(db: DatabaseSync, id: string): QuestionInSession[] {

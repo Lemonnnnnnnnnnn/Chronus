@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { openAppDb } from './db'
 import { listBook } from './book'
-import { listActiveSessions, listRecentSessions, sessionDetail } from './sessionStore'
+import { listActiveSessions, listDoneSessions, sessionDetail } from './sessionStore'
 
 // 题目清单（session_questions）不同步：别的设备创建的会话在这台设备上只有会话本身和作答记录
 function fixture() {
@@ -69,7 +69,7 @@ test('别的设备创建的会话：回看列表由作答记录拼出来，按�
   assert.equal(remote.session.answered, 2)
 
   db.exec("UPDATE attempts SET result = 'wrong' WHERE id IN ('a1', 'b3')")
-  assert.deepEqual(listRecentSessions(db).map((s) => s.id), ['remote', 'local'])
+  assert.deepEqual(listDoneSessions(db, 10, 0).groups.map((g) => g.session.id), ['remote', 'local'])
   // 习题本按题去重，回看地址是「哪一组里的第几题」：本机的会话按题目清单数，别的设备的按作答先后数
   assert.deepEqual(listBook(db, () => new Map()).map((q) => [q.qid, q.last?.position]), [['q9', 2], ['q2', 2]])
 
@@ -86,5 +86,35 @@ test('别的设备创建的会话：回看列表由作答记录拼出来，按�
   session.run('remote-empty', 'abandoned', 3, 3)
   assert.deepEqual(sessionDetail(db, 'remote-empty')!.questions, [])
   assert.equal(sessionDetail(db, 'missing'), null)
+  db.close()
+})
+
+test('已结束的题组：新的在前，带每组的模块清单和总数，可翻页', () => {
+  const { db, session, question, attempt } = fixture()
+  session.run('old', 'done', 1, 2)
+  question.run('old', 'q1', 0)
+  question.run('old', 'q2', 1)
+  attempt.run('a-old', 'old', 'q1', 0, 1, 1)
+
+  session.run('new', 'abandoned', 5, 6)
+  attempt.run('a-new', 'new', 'q6', 0, 5, 5)
+
+  // 别的设备创建的：没有题目清单，模块从作答记录里来
+  session.run('remote', 'done', 2, 3)
+  attempt.run('a-r1', 'remote', 'q7', 0, 2, 2)
+  attempt.run('a-r2', 'remote', 'q8', 1, 3, 3)
+  db.prepare("UPDATE attempts SET module = '资料分析' WHERE session_id = 'remote' AND qid = 'q8'").run()
+
+  // 没答过任何一题的会话不列（没有可回看的东西）
+  session.run('empty', 'done', 4, 5)
+
+  const page = listDoneSessions(db, 2, 0)
+  assert.equal(page.total, 3)
+  assert.deepEqual(page.groups.map((g) => g.session.id), ['new', 'remote'])
+  assert.deepEqual(page.groups.find((g) => g.session.id === 'remote')?.modules, ['判断推理', '资料分析'])
+
+  const last = listDoneSessions(db, 2, 2)
+  assert.deepEqual(last.groups.map((g) => g.session.id), ['old'])
+  assert.deepEqual(last.groups[0].modules, ['判断推理'])
   db.close()
 })
