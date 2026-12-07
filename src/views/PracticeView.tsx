@@ -13,7 +13,7 @@ import Sheet from '../components/Sheet'
 import OptionList, { type AnswerPhase } from '../components/OptionList'
 import RichText from '../components/RichText'
 import Ruler, { type TickState } from '../components/Ruler'
-import QuestionNote from '../components/QuestionNote'
+import QuestionNote, { type NoteApi } from '../components/QuestionNote'
 import Notes from '../components/Notes'
 import AiExplain from '../components/AiExplain'
 import BookMarkButtons, { useBookMark } from '../components/BookMark'
@@ -107,6 +107,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const [editing, setEditing] = useState(false)
   const editingRef = useRef(false)
   editingRef.current = editing
+  // AI 弹窗往笔记里追加对话用：QuestionNote 注册实现，AiContent 拿来调用
+  const noteApi = useRef<NoteApi | null>(null)
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 900px)').matches)
   useEffect(() => {
     const media = window.matchMedia('(min-width: 900px)')
@@ -883,7 +885,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           <span className="label">解析</span>
           {reveal.verified && <span className={styles.badge}>答案已核验</span>}
           {/* key 带组件前缀：两处都用 qid 会造成兄弟 key 重复，切题时 React 匹配错乱、旧节点残留 */}
-          {attempt && <AiExplain key={`ai-${question.qid}`} sessionId={id} attempt={attempt} />}
+          {attempt && <AiExplain key={`ai-${question.qid}`} sessionId={id} attempt={attempt} noteApi={noteApi} />}
         </div>
         {doubt && <p className={styles.doubt}>{doubt}</p>}
         <RichText
@@ -897,7 +899,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         />
       </section>
 
-      <QuestionNote key={`note-${question.qid}`} qid={question.qid} />
+      <QuestionNote key={`note-${question.qid}`} qid={question.qid} apiRef={noteApi} />
       {reveal.deep && (
         <Notes
           data={reveal.deep}

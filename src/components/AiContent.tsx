@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
 import { Streamdown } from 'streamdown'
 import { math } from '@streamdown/math'
 import 'streamdown/styles.css'
 import 'katex/dist/katex.min.css'
-import { SendHorizontal } from 'lucide-react'
+import { Check, Copy, NotebookPen, RefreshCw, SendHorizontal } from 'lucide-react'
 import type { AiConversation, AttemptView, ExplainResponse, XingceExplanation } from '../../shared/types'
 import { ApiError, api, apiFetch } from '../lib/api'
 import { describeError } from '../lib/errors'
+import type { NoteApi } from './QuestionNote'
 import styles from './AiExplain.module.css'
 
 
@@ -19,11 +20,14 @@ type State =
   | { status: 'error'; message: string; notConfigured: boolean }
 
 
-export default function AiContent({ sessionId, attempt }: { sessionId: string; attempt: AttemptView }) {
+export default function AiContent({ sessionId, attempt, noteApi }: { sessionId: string; attempt: AttemptView; noteApi?: RefObject<NoteApi | null> }) {
   const [state, setState] = useState<State>({ status: 'idle' })
   const [configured, setConfigured] = useState(true)
   const [askText, setAskText] = useState('')
   const [copiedId, setCopiedId] = useState('')
+  // 记入笔记的反馈：哪个消息、成功还是失败原因
+  const [noted, setNoted] = useState<{ id: string; ok: boolean; text: string } | null>(null)
+  const [notingId, setNotingId] = useState('')
 
   const qid = attempt.qid
   const [historyReady, setHistoryReady] = useState(false)
@@ -125,6 +129,20 @@ export default function AiContent({ sessionId, attempt }: { sessionId: string; a
     }
   }
 
+  /** 把「这条回答 + 它前面的提问」转成 markdown 追加进这道题的笔记 */
+  const noteMessage = async (message: UIMessage) => {
+    if (!noteApi?.current || notingId) return
+    const idx = messages.findIndex((m) => m.id === message.id)
+    const question = [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user')
+    const q = question ? textOf(question) : ''
+    const markdown = `\n\n---\n\n**问**：${q || '（追问）'}\n\n${textOf(message)}\n`
+    setNotingId(message.id)
+    const result = await noteApi.current.append(markdown)
+    setNotingId('')
+    setNoted({ id: message.id, ok: result.ok, text: result.ok ? '已记入笔记' : result.reason })
+    setTimeout(() => setNoted((cur) => (cur?.id === message.id ? null : cur)), result.ok ? 1600 : 4000)
+  }
+
   /** 重新生成 / 失败重试都走 regenerate：客户端截掉末尾回答重发原提问，服务端按同 id 重发作废旧回答 */
   const redo = () => {
     clearError()
@@ -165,10 +183,35 @@ export default function AiContent({ sessionId, attempt }: { sessionId: string; a
               </div>
               {message.role === 'assistant' && !asking && (
                 <div className={styles.askActions}>
-                  <button type="button" onClick={() => void copyMessage(message)}>
-                    {copiedId === message.id ? '已复制' : '复制'}
+                  <button
+                    type="button"
+                    className={styles.askIconBtn}
+                    title={copiedId === message.id ? '已复制' : '复制'}
+                    aria-label="复制这条回答"
+                    onClick={() => void copyMessage(message)}
+                  >
+                    {copiedId === message.id ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
                   </button>
-                  {last && <button type="button" onClick={redo}>重新生成</button>}
+                  {last && (
+                    <button type="button" className={styles.askIconBtn} title="重新生成这条回答" aria-label="重新生成" onClick={redo}>
+                      <RefreshCw size={14} aria-hidden />
+                    </button>
+                  )}
+                  {noteApi && (
+                    <button
+                      type="button"
+                      className={[
+                        styles.askIconBtn,
+                        noted?.id === message.id ? (noted.ok ? styles.askNoted : styles.askNotedBad) : undefined,
+                      ].filter(Boolean).join(' ')}
+                      title={noted?.id === message.id ? (noted.ok ? '已记入笔记' : noted.text) : '把这条回答连同你的提问记入笔记'}
+                      aria-label="记入笔记"
+                      disabled={notingId === message.id}
+                      onClick={() => void noteMessage(message)}
+                    >
+                      {noted?.id === message.id && noted.ok ? <Check size={14} aria-hidden /> : <NotebookPen size={14} aria-hidden />}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

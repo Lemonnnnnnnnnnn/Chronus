@@ -1,15 +1,17 @@
-import { Suspense, lazy, useRef, useState } from 'react'
+import { Suspense, lazy, useRef, useState, type RefObject } from 'react'
 import { Maximize2, Minimize2, X } from 'lucide-react'
 import styles from './AiExplain.module.css'
 import type { AttemptView } from '../../shared/types'
+import type { NoteApi } from './QuestionNote'
 
 const AiContent = lazy(() => import('./AiContent'))
 
 /** 「解析」标题行里的小入口，点开弹窗和 AI 对话 */
-export default function AiExplain(props: { sessionId: string; attempt: AttemptView }) {
+export default function AiExplain(props: { sessionId: string; attempt: AttemptView; noteApi?: RefObject<NoteApi | null> }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [large, setLarge] = useState(false)
   const [opened, setOpened] = useState(false)
+  const { sessionId, attempt, noteApi } = props
   return (
     <>
       <button
@@ -35,7 +37,7 @@ export default function AiExplain(props: { sessionId: string; attempt: AttemptVi
           </button>
         </header>
         <div className={styles.dialogBody}>
-          {opened && <Suspense fallback={<p role="status">正在加载 AI 解析…</p>}><AiContent {...props} /></Suspense>}
+          {opened && <Suspense fallback={<p role="status">正在加载 AI 解析…</p>}><AiContent sessionId={sessionId} attempt={attempt} noteApi={noteApi} /></Suspense>}
         </div>
       </dialog>
     </>

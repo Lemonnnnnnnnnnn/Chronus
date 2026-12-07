@@ -569,23 +569,42 @@
   text-underline-offset: 3px;
 }
 
-/* 复制 / 重新生成：一行小字，缩进和正文对齐 */
+/* 每条回答下的操作行：复制 / 重新生成 / 记入笔记，三个小图标，缩进和正文对齐 */
 .askActions {
   display: flex;
-  gap: 12px;
+  gap: 4px;
   padding-left: 28px;
 }
 
-.askActions button {
+.askIconBtn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--ink-3);
-  font-size: 12px;
 }
 
-.askActions button:hover {
+.askIconBtn:hover {
   color: var(--accent);
+}
+
+.askIconBtn:disabled {
+  color: var(--ink-3);
+  opacity: 0.6;
+}
+
+/* 记入笔记的反馈色：成功变绿换对勾，失败变红（原因在 title 里），盖住 hover 的朱砂 */
+.askActions button.askNoted,
+.askActions button.askNoted:hover {
+  color: var(--ok);
+}
+
+.askActions button.askNotedBad,
+.askActions button.askNotedBad:hover {
+  color: var(--bad);
 }
 
 .askErr {
