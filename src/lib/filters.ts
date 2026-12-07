@@ -20,16 +20,18 @@ export const shown = (current: string[]): string[] => (current.length ? current 
 export interface QuestionFilter {
   modules: string[]
   categories: string[]
+  /** 出哪些题型；空数组 = 不限，默认只看单选 */
+  qtypes: string[]
   /** 解题时长的档位，见 shared/duration.ts */
   durations: string[]
   results: string[]
 }
 
-export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], durations: [], results: [] }
+export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], qtypes: ['single'], durations: [], results: [] }
 
 /**
  * 侧栏筛选的缓存：应用运行期间记得每个页面（wrong / starred / history）筛过什么——
- * 点进一道题的详情、返回来还是上次的样子。本质是临时缓存，不落盘：重启应用回到「不限」。
+ * 点进一道题的详情、返回来还是上次的样子。本质是临时缓存，不落盘：重启应用回到默认。
  * 模块、大类不归这里管：它们由列表页的路由带着走。
  */
 const saved = new Map<string, QuestionFilter>()
@@ -42,6 +44,9 @@ const subscribe = (l: () => void): (() => void) => {
   }
 }
 
+/** 读出来的条目补上缺的字段：加 qtypes 之前存的缓存里没有它。写入时补齐，读取才一直是同一个引用 */
+const withDefaults = (f: QuestionFilter | undefined): QuestionFilter => ({ ...EMPTY_FILTER, ...f, qtypes: f?.qtypes ?? EMPTY_FILTER.qtypes })
+
 export function useFilter(page: string): [QuestionFilter, (next: QuestionFilter | ((cur: QuestionFilter) => QuestionFilter)) => void] {
   const filter = useSyncExternalStore(
     subscribe,
@@ -49,7 +54,7 @@ export function useFilter(page: string): [QuestionFilter, (next: QuestionFilter 
     () => saved.get(page) ?? EMPTY_FILTER,
   )
   const set = useCallback((next: QuestionFilter | ((cur: QuestionFilter) => QuestionFilter)) => {
-    const value = typeof next === 'function' ? next(saved.get(page) ?? EMPTY_FILTER) : next
+    const value = typeof next === 'function' ? next(withDefaults(saved.get(page))) : withDefaults(next)
     saved.set(page, value)
     for (const l of listeners) l()
   }, [])

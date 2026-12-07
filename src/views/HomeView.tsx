@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dices, Play, SlidersHorizontal } from 'lucide-react'
-import type { LimitKind } from '../../shared/types'
+import type { LimitKind, QType } from '../../shared/types'
 import type { AttemptRecord, BankInfo, Overview, Session, SessionDetail } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
@@ -14,12 +14,12 @@ import {
   SESSION_SECONDS,
   configBody,
   describeConfig,
-  describeFilters,
   describeScope,
   loadConfig,
   matchQuery,
   pruneConfig,
   saveConfig,
+  yearsText,
   type SessionConfig,
 } from '../lib/config'
 import { describeError } from '../lib/errors'
@@ -33,22 +33,34 @@ import styles from './HomeView.module.css'
 /** 首页列几条最近作答的题 */
 const RECENT = 8
 
+/** 题型在界面上的说法 */
+const QTYPE_LABEL: Record<QType, string> = { single: '单选', multi: '多选', judge: '判断' }
+
 /** 接口报的数：范围内一共几题，其中练习池里没做过的几题、习题本里做过的几题 */
 interface MatchInfo {
   count: number
   pool: { fresh: number; review: number }
 }
 
+// 首页数据的内存缓存：回到首页先把上次的数摆出来，后台刷新再覆盖，整页不从占位状态重新加载
+let cachedBank: BankInfo | null = null
+let cachedOverview: Overview | null = null
+let cachedRecent: AttemptRecord[] | null = null
+let cachedActive: Session[] | null = null
+// 范围→可出题数的缓存，按查询串存；换题库才清
+const matchCache = new Map<string, MatchInfo>()
+
 export default function HomeView() {
   const [, navigate] = useHashPath()
-  const [bank, setBank] = useState<BankInfo | null>(null)
+  const [bank, setBank] = useState<BankInfo | null>(cachedBank)
   const [bankMissing, setBankMissing] = useState(false)
-  const [overview, setOverview] = useState<Overview | null>(null)
-  const [recent, setRecent] = useState<AttemptRecord[] | null>(null)
+  const [overview, setOverview] = useState<Overview | null>(cachedOverview)
+  const [recent, setRecent] = useState<AttemptRecord[] | null>(cachedRecent)
   const [recentError, setRecentError] = useState<string | null>(null)
-  const [active, setActive] = useState<Session[]>([])
+  const [active, setActive] = useState<Session[]>(cachedActive ?? [])
   const [config, setConfig] = useState<SessionConfig>(() => loadConfig())
-  const [match, setMatch] = useState<MatchInfo | null>(null)
+  // 上次问过的范围直接用旧数起：首帧就是数好的，不闪「正在数范围内的题」
+  const [match, setMatch] = useState<MatchInfo | null>(() => matchCache.get(matchQuery(config)) ?? null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -62,6 +74,9 @@ export default function HomeView() {
     api.get<{ banks: Record<string, BankInfo> }>('/api/bank').then(
       (r) => {
         const b = r.banks.xingce ?? null
+        // 换了题库，所有范围的计数都过期了
+        if (cachedBank && b && cachedBank.version !== b.version) matchCache.clear()
+        cachedBank = b
         setBank(b)
         setBankMissing(!b)
         setConfig((c) => pruneConfig(c, b))
@@ -69,25 +84,45 @@ export default function HomeView() {
       (err: unknown) => setError(describeError(err)),
     )
     api.get<{ attempts: AttemptRecord[] }>(`/api/attempts?limit=${RECENT}`).then(
-      (r) => setRecent(r.attempts),
+      (r) => {
+        cachedRecent = r.attempts
+        setRecent(r.attempts)
+      },
       (err: unknown) => setRecentError(describeError(err)),
     )
-    api.get<Overview>('/api/overview').then(setOverview, () => {})
-    api.get<{ sessions: Session[] }>('/api/sessions/active').then((r) => setActive(r.sessions), () => {})
+    api.get<Overview>('/api/overview').then(
+      (o) => {
+        cachedOverview = o
+        setOverview(o)
+      },
+      () => {},
+    )
+    api.get<{ sessions: Session[] }>('/api/sessions/active').then(
+      (r) => {
+        cachedActive = r.sessions
+        setActive(r.sessions)
+      },
+      () => {},
+    )
   }, [])
 
-  // 范围内有多少题、其中练习池里还有几题能出。稍等一下再问，免得连续点选时每个中间状态都发请求；只认最后一次的结果
+  // 范围内有多少题、其中练习池里还有几题能出。问过的范围直接用旧数，不等网络；
+  // 稍等一下再发请求，免得连续点选时每个中间状态都发；只认最后一次的结果
   const matchSeq = useRef(0)
   useEffect(() => {
     if (!bank) return
     const seq = ++matchSeq.current
+    const qs = matchQuery(config)
+    const hit = matchCache.get(qs)
+    if (hit) setMatch(hit)
     const t = window.setTimeout(() => {
-      api.get<MatchInfo>(`/api/bank/match?${matchQuery(config)}`).then(
+      api.get<MatchInfo>(`/api/bank/match?${qs}`).then(
         (r) => {
+          matchCache.set(qs, r)
           if (seq === matchSeq.current) setMatch(r)
         },
         () => {
-          if (seq === matchSeq.current) setMatch(null)
+          if (seq === matchSeq.current) setMatch(matchCache.get(qs) ?? null)
         },
       )
     }, 150)
@@ -131,7 +166,12 @@ export default function HomeView() {
 
   const moduleInfo = bank?.modules.filter((m) => config.modules.includes(m.module)) ?? []
   const categories = moduleInfo.flatMap((m) => m.categories)
-  const filterText = describeFilters(config.years, config.regions)
+  // 筛选摘要：三项各报各的状态，没选的就写「不限」，不用兜底文案
+  const filterText = [
+    config.qtypes.length ? config.qtypes.map((t) => QTYPE_LABEL[t]).join('、') : '题型不限',
+    config.years.length ? yearsText(config.years) : '年份不限',
+    config.regions.length ? config.regions.join('、') : '地区不限',
+  ].join('、')
   // 练习池 = 没做过的题 + 收藏和错题本里做过的题。这个范围里一道都不剩时开不了新的练习
   const pool = match ? match.pool.fresh + match.pool.review : null
   const stems = useStems(recent?.map((a) => a.qid) ?? [])
@@ -326,12 +366,29 @@ export default function HomeView() {
                 >
                   <span className={styles.filterMain}>
                     <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden />
-                    {filterText ? <b>{filterText}</b> : '年份、地区不限'}
+                    <b>{filterText}</b>
                   </span>
                   <span className={styles.filterChevron}>{filtersOpen ? '收起' : '展开'}</span>
                 </button>
                 {filtersOpen && (
                   <div className={styles.filters}>
+                    <div>
+                      <span className={styles.filterLabel}>题型</span>
+                      <Cells
+                        multi
+                        grid
+                        min={84}
+                        label="题型"
+                        value={shown(config.qtypes)}
+                        onChange={(next) => update({ qtypes: facet(config.qtypes)(next) as QType[] })}
+                        options={[
+                          { value: ALL, label: '不限' },
+                          { value: 'single', label: '单选' },
+                          { value: 'multi', label: '多选' },
+                          { value: 'judge', label: '判断' },
+                        ]}
+                      />
+                    </div>
                     <div>
                       <span className={styles.filterLabel}>年份</span>
                       <Cells

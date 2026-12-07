@@ -71,6 +71,23 @@ export default function SideFilters({
         />
       </div>
       <div>
+        <span className={styles.sideLabel}>题型</span>
+        <Cells
+          multi
+          grid
+          min={84}
+          label="题型"
+          value={shown(value.qtypes)}
+          onChange={(next) => onChange({ ...value, qtypes: facet(value.qtypes)(next) })}
+          options={[
+            { value: ALL, label: '不限' },
+            { value: 'single', label: '单选' },
+            { value: 'multi', label: '多选' },
+            { value: 'judge', label: '判断' },
+          ]}
+        />
+      </div>
+      <div>
         <span className={styles.sideLabel}>解题时长</span>
         <Cells
           multi

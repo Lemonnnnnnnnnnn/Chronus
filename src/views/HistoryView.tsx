@@ -10,6 +10,7 @@ import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { useFilter } from '../lib/filters'
 import { formatCount, formatDuration, formatPercent } from '../lib/format'
+import { setNavNeighbors } from '../lib/listNav'
 import { groupByModule } from '../lib/group'
 import { parseLibraryRoute, useHashPath } from '../lib/router'
 import { useStems } from '../lib/stems'
@@ -29,6 +30,7 @@ function attemptsQuery(f: QuestionFilter, limit: number, offset: number): string
   const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
   add('modules', f.modules)
   add('categories', f.categories)
+  add('qtypes', f.qtypes)
   add('durations', f.durations)
   add('results', f.results)
   qs.set('limit', String(limit))
@@ -213,6 +215,17 @@ export default function HistoryView() {
   const left = page ? page.total - page.attempts.length : 0
   const rank = (module: string): number => bank?.modules.findIndex((m) => m.module === module) ?? -1
   const groups = groupByModule(attempts, (m) => (rank(m) < 0 ? 99 : rank(m)))
+  // 把可见顺序里的前后邻居登记给详情页：列表是分组的，相邻两行不是时间上相邻的两次作答，
+  // 「下一题」要跟用户看到的列表一致，不能按纯时间排序跳到别的模块里去
+  const flat = groups.flatMap((g) => g.categories.flatMap((c) => c.items))
+  for (let i = 0; i < flat.length; i++) {
+    setNavNeighbors(`${flat[i].sessionId}:${flat[i].position}`, {
+      prev: flat[i - 1] ?? null,
+      next: flat[i + 1] ?? null,
+      index: i,
+      total: flat.length,
+    })
+  }
   const stats = statGroups(page?.byModule ?? [])
   // 行的回看地址带上筛选：练习页里「下一题」沿这个列表走
   const rowCtx = (() => {
@@ -220,6 +233,7 @@ export default function HistoryView() {
     const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
     add('modules', filter.modules)
     add('categories', filter.categories)
+    add('qtypes', filter.qtypes)
     add('durations', filter.durations)
     add('results', filter.results)
     qs.set('from', 'history')

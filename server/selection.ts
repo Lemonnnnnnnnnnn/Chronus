@@ -4,8 +4,8 @@ import type { SessionMode } from '../shared/types'
  * 组卷：从题库里抽出一组有顺序的题目 id。
  *
  * 规则：
- *   - 默认练习池是固定的：没做过的题，加上收藏和错题本里的题（做对过也会再出，这是重做的本意）。
- *     做过又两边都不在的题不再出；标了「不再练习」的题怎么都不出。
+ *   - 默认练习池是固定的：没做过的题，加上收藏、错题本和「蒙对」里的题（做对过也会再出，这是重做的本意）。
+ *     做过又哪边都不在的题不再出；标了「不再练习」的题怎么都不出。
  *   - source = 'wrong' / 'starred' 时只出对应集合里的题（错题本、收藏页里按模块、大类重做）
  *   - 资料分析这类带材料的题按「材料」成组，同组连着出现、保持原顺序；组不拆开——
  *     一组里只要有一道题在练习池里，整组都出
@@ -25,6 +25,8 @@ export interface ScopeParams {
   categories?: string[]
   years?: number[]
   regions?: string[]
+  /** 题型；空 = 不限 */
+  qtypes?: string[]
 }
 
 /**
@@ -40,6 +42,8 @@ export interface QuestionStatus {
   starred: Set<string>
   /** 收藏 ∪ 错题本，默认练习池用的并集 */
   book: Set<string>
+  /** 标了「蒙对」的题：答对过但还没真会，和习题本一起留在练习池里 */
+  guessed: Set<string>
   /** 标了「不再练习」的题 */
   retired: Set<string>
 }
@@ -148,6 +152,7 @@ function scopeWhere(p: ScopeParams): { sql: string; args: (string | number)[] } 
   }
   inList('module', p.modules)
   inList('category', p.categories)
+  inList('qtype', p.qtypes)
   if (p.years?.length) {
     where.push(`qid IN (SELECT qid FROM papers WHERE year IN (${p.years.map(() => '?').join(',')}))`)
     args.push(...p.years)
@@ -181,7 +186,7 @@ export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<
 
 /**
  * 练习池里的题按材料归成的单元，由先出到后出排成几层：
- *   默认练习池：[没做过的]，[做过的、但还在习题本里的]
+ *   默认练习池：[没做过的]，[做过的、但还在习题本或蒙对里的]
  *   source = 'book'：[习题本里的全部]
  */
 function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[][] {
@@ -207,9 +212,9 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
   }
   const unit = (qids: string[]): Unit => ({
     qids,
-    // 一组里有一道没做过（或者还在习题本里），这一组就还在练习池里
+    // 一组里有一道没做过（或者还在习题本、蒙对里），这一组就还在练习池里
     fresh: qids.some((q) => !status.seen.has(q)),
-    review: qids.some((q) => status.book.has(q)),
+    review: qids.some((q) => status.book.has(q) || status.guessed.has(q)),
   })
   const units: Unit[] = []
   for (const [materialId, qids] of byMaterial) {

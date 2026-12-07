@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import type { BookQuestion } from '../shared/types'
-import { getBookMark, listBook, questionStatus, setBookMark } from './book'
+import { getBookMark, guessedQids, listBook, questionStatus, setBookMark } from './book'
 import { openAppDb, row } from './db'
 
 function fixture() {
@@ -40,9 +40,9 @@ test('做错的题自动进错题本；答对不移出，手动移出才离开�
   question.run('s1', 'q1', 0)
   answer('a1', 's1', 'q1', 0, 'wrong', 10)
 
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: true, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: true, retired: false, guessed: false })
   // 没答过、也没标记的题不在任何一边
-  assert.deepEqual(getBookMark(db, 'q2'), { qid: 'q2', starred: false, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q2'), { qid: 'q2', starred: false, inWrongBook: false, retired: false, guessed: false })
 
   // 后来在别的设备上做对了：还在错题本里，最近一次作答指向那一次
   session.run('remote', 2, 2)
@@ -59,7 +59,7 @@ test('做错的题自动进错题本；答对不移出，手动移出才离开�
 
   // 手动移出错题本：移出记的是时间点（注入时钟，好构造先后）
   const t0 = Date.now()
-  assert.deepEqual(setBookMark(db, 'q1', 'xingce', { inWrongBook: false }, t0 + 10_000), { qid: 'q1', starred: false, inWrongBook: false, retired: false })
+  assert.deepEqual(setBookMark(db, 'q1', 'xingce', { inWrongBook: false }, t0 + 10_000), { qid: 'q1', starred: false, inWrongBook: false, retired: false, guessed: false })
   assert.deepEqual(listBook(db, meta), [])
   const status = questionStatus(db)
   assert.deepEqual([...status.seen], ['q1'])
@@ -79,7 +79,7 @@ test('做错的题自动进错题本；答对不移出，手动移出才离开�
   // 再移出：又列出去了（刚才那次答错早于新的移出时间）
   setBookMark(db, 'q1', 'xingce', { inWrongBook: false }, t0 + 30_000)
   assert.deepEqual(listBook(db, meta), [])
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: false, guessed: false })
   db.close()
 })
 
@@ -88,7 +88,7 @@ test('收藏独立于错题：没答过也能收藏，移出错题本不影响�
 
   // 答之前就点了收藏
   setBookMark(db, 'q9', 'xingce', { starred: true })
-  assert.deepEqual(getBookMark(db, 'q9'), { qid: 'q9', starred: true, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q9'), { qid: 'q9', starred: true, inWrongBook: false, retired: false, guessed: false })
   const q9 = pick(listBook(db, meta), 'q9')
   assert.deepEqual([flags(q9), q9.attempts, q9.wrongs, q9.last, q9.module, q9.category], [[true, false, false], 0, 0, null, '常识判断', '历史常识'])
   assert.deepEqual([...questionStatus(db).starred], ['q9'])
@@ -102,10 +102,10 @@ test('收藏独立于错题：没答过也能收藏，移出错题本不影响�
   // 做错的题也收藏：两边都在
   answer('a1', 'remote', 'q1', 1, 'wrong', 6)
   setBookMark(db, 'q1', 'xingce', { starred: true })
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: true, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: true, retired: false, guessed: false })
   // 移出错题本，收藏不受影响
   setBookMark(db, 'q1', 'xingce', { inWrongBook: false })
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: false, retired: false, guessed: false })
 
   // 取消收藏：这道题没做错过、没停练，没有要记的东西，这一行删掉
   setBookMark(db, 'q9', 'xingce', { starred: false })
@@ -117,17 +117,45 @@ test('收藏独立于错题：没答过也能收藏，移出错题本不影响�
   db.close()
 })
 
+test('蒙对是答对题的标记：标了留在练习池，取消后不留行，别的标记互不影响', () => {
+  const { db, session, answer } = fixture()
+
+  // 标蒙对：行保留，进 questionStatus 的 guessed 集合
+  setBookMark(db, 'q5', 'xingce', { guessed: true })
+  assert.deepEqual(getBookMark(db, 'q5'), { qid: 'q5', starred: false, inWrongBook: false, retired: false, guessed: true })
+  assert.deepEqual(guessedQids(db), ['q5'])
+  assert.deepEqual([...questionStatus(db).guessed], ['q5'])
+  assert.equal(row<{ deleted: number }>(db, "SELECT deleted FROM favorites WHERE qid = 'q5'")?.deleted, 0)
+
+  // 之后又答对一次：标记粘住不自动消失，要不要取消由人决定
+  session.run('s1', 1, 1)
+  answer('a1', 's1', 'q5', 0, 'correct', 10)
+  assert.equal(getBookMark(db, 'q5').guessed, true)
+
+  // 同时收藏互不干扰；取消蒙对后收藏还在，行不删
+  setBookMark(db, 'q5', 'xingce', { starred: true })
+  setBookMark(db, 'q5', 'xingce', { guessed: false })
+  assert.deepEqual(getBookMark(db, 'q5'), { qid: 'q5', starred: true, inWrongBook: false, retired: false, guessed: false })
+  assert.equal(guessedQids(db).length, 0)
+  assert.equal(questionStatus(db).guessed.size, 0)
+
+  // 什么标记都不剩（也没做错过）：行删掉
+  setBookMark(db, 'q5', 'xingce', { starred: false })
+  assert.equal(row<{ deleted: number }>(db, "SELECT deleted FROM favorites WHERE qid = 'q5'")?.deleted, 1)
+  db.close()
+})
+
 test('不再练习是独立的标记：两边都列出来、随时能恢复，组卷时不出', () => {
   const { db, answer } = fixture()
   answer('a1', 's1', 'q1', 0, 'wrong', 10)
   // 做错的题标停练：还在错题本里，只是不再出
-  assert.deepEqual(setBookMark(db, 'q1', 'xingce', { retired: true }), { qid: 'q1', starred: false, inWrongBook: true, retired: true })
+  assert.deepEqual(setBookMark(db, 'q1', 'xingce', { retired: true }), { qid: 'q1', starred: false, inWrongBook: true, retired: true, guessed: false })
   assert.deepEqual(flags(pick(listBook(db, meta), 'q1')), [false, true, true])
   assert.deepEqual([...questionStatus(db).retired], ['q1'])
 
   // 没答过、两边都不在的题也可以停练（答题时点的）：列表里要能找回来
   setBookMark(db, 'q8', 'xingce', { retired: true })
-  assert.deepEqual(getBookMark(db, 'q8'), { qid: 'q8', starred: false, inWrongBook: false, retired: true })
+  assert.deepEqual(getBookMark(db, 'q8'), { qid: 'q8', starred: false, inWrongBook: false, retired: true, guessed: false })
   assert.deepEqual(
     listBook(db, meta).map((q) => [q.qid, flags(q)]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     [['q1', [false, true, true]], ['q8', [false, false, true]]],
@@ -143,9 +171,9 @@ test('不再练习是独立的标记：两边都列出来、随时能恢复，�
 
   // 停练和移出互不影响：移出错题本之后再停练，两个标记都在
   setBookMark(db, 'q1', 'xingce', { inWrongBook: false })
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: false, guessed: false })
   setBookMark(db, 'q1', 'xingce', { retired: true })
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: true })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: true, guessed: false })
   db.close()
 })
 
@@ -153,9 +181,9 @@ test('没传的字段不动', () => {
   const { db } = fixture()
   setBookMark(db, 'q1', 'xingce', { starred: true, retired: true })
   setBookMark(db, 'q1', 'xingce', { retired: false })
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: false, retired: false, guessed: false })
   setBookMark(db, 'q1', 'xingce', { retired: true })
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: false, retired: true })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: true, inWrongBook: false, retired: true, guessed: false })
   // 旧语义的 state 列也在维护：收藏着就是 on（哪怕也停练着）
   assert.equal(row<{ state: string }>(db, "SELECT state FROM favorites WHERE qid = 'q1'")?.state, 'on')
   setBookMark(db, 'q1', 'xingce', { starred: true })
@@ -191,12 +219,12 @@ test('迁移后旧语义的标记能读成新的：收藏的没做错、移出�
     UPDATE favorites SET wrong_off = 1, wrong_off_at = updated_at WHERE deleted = 0 AND state = 'off' AND starred = 0 AND wrong_off = 0
       AND qid IN (SELECT qid FROM attempts WHERE deleted = 0 AND result = 'wrong');
   `)
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: false })
-  assert.deepEqual(getBookMark(db, 'q2'), { qid: 'q2', starred: true, inWrongBook: false, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: false, retired: false, guessed: false })
+  assert.deepEqual(getBookMark(db, 'q2'), { qid: 'q2', starred: true, inWrongBook: false, retired: false, guessed: false })
 
   // 移出之后又做错了一次（作答时间晚于移出时刻）：自动回到错题本
   session.run('later', 3, 3)
   answer('a3', 'later', 'q1', 2, 'wrong', 200000)
-  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: true, retired: false })
+  assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: true, retired: false, guessed: false })
   db.close()
 })

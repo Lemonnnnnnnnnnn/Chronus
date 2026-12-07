@@ -240,6 +240,15 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE session_questions_new RENAME TO session_questions;
     `,
   },
+  {
+    id: 9,
+    name: 'guessed-mark',
+    // 「蒙对」标记：答对但其实是猜的。标了的题留在练习池里继续出（和错题本、收藏同级），
+    // 手动取消才离开。挂在 favorites 上，随做题记录同步。
+    sql: `
+      ALTER TABLE favorites ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ]
 
 export function migrate(db: DatabaseSync): void {

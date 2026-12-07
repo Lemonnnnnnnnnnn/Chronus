@@ -12,6 +12,7 @@ import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { useFilter } from '../lib/filters'
 import { formatCount, formatDuration, formatPercent } from '../lib/format'
+import { setNavNeighbors } from '../lib/listNav'
 import { groupByModule } from '../lib/group'
 import { parseLibraryRoute, useHashPath } from '../lib/router'
 import { useStems } from '../lib/stems'
@@ -198,6 +199,7 @@ export default function LibraryView({
   const rows = mine
     .filter((q) => pick(q) === tab)
     .filter(inScope)
+    .filter((q) => !filter.qtypes.length || filter.qtypes.includes(q.qtype))
     .filter((q) => !filter.durations.length || (q.last !== null && filter.durations.includes(durationOf(q.last.timeMs))))
   const stems = useStems(rows.map((q) => q.qid))
   // 行的回看地址带上筛选：练习页里「下一题」沿这个列表走
@@ -206,6 +208,7 @@ export default function LibraryView({
     const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
     add('modules', filter.modules)
     add('categories', filter.categories)
+    add('qtypes', filter.qtypes)
     add('durations', filter.durations)
     qs.set('from', source)
     return qs.toString()
@@ -215,6 +218,20 @@ export default function LibraryView({
   const rank = new Map(bank?.modules.map((m, i) => [m.module, i]) ?? [])
   const rankOf = (module: string): number => rank.get(module) ?? 99
   const groups = groupByModule(rows, rankOf)
+  // 可见顺序里的前后邻居登记给详情页：列表是分组的，「下一题」要跟列表一致。
+  // 没答过的收藏题没有回看记录，不进导航链
+  const flat = groups
+    .flatMap((g) => g.categories.flatMap((c) => c.items))
+    .map((q) => q.last)
+    .filter((a): a is NonNullable<typeof a> => a !== null)
+  for (let i = 0; i < flat.length; i++) {
+    setNavNeighbors(`${flat[i].sessionId}:${flat[i].position}`, {
+      prev: flat[i - 1] ?? null,
+      next: flat[i + 1] ?? null,
+      index: i,
+      total: flat.length,
+    })
+  }
 
   // ---------- 统计层：这一页的题按模块和大类汇总 ----------
   const byModule = new Map<string, { m: Bucket; c: Map<string, Bucket> }>()
@@ -259,7 +276,7 @@ export default function LibraryView({
     navigate(`/${active}/list${query ? `?${query}` : ''}`)
   }
 
-  const redoButton = (key: string, label: string, scope: { modules: string[]; categories?: string[] }, n: number) => (
+  const redoButton = (key: string, label: string, scope: { modules: string[]; categories?: string[]; qtypes?: string[] }, n: number) => (
     <button type="button" className={listStyles.redoBtn} disabled={redoing !== null || n <= 0} onClick={() => void redo(key, scope, n)}>
       <RotateCcw size={12} strokeWidth={1.75} aria-hidden />
       {redoing === key ? '正在组卷…' : label}
@@ -390,7 +407,7 @@ export default function LibraryView({
                 <h1 className={listStyles.title}>{level2Title}</h1>
                 <span className={`${listStyles.sub} num`}>共 {formatCount(rows.length)} 题</span>
                 <span className={listStyles.spacer} />
-                {redoButton(`page:${tab}`, `重做这 ${Math.min(rows.length, MAX_COUNT)} 题`, { modules: filter.modules, categories: filter.categories }, rows.length)}
+                {redoButton(`page:${tab}`, `重做这 ${Math.min(rows.length, MAX_COUNT)} 题`, { modules: filter.modules, categories: filter.categories, qtypes: filter.qtypes }, rows.length)}
               </div>
 
               {retiredCount > 0 && (

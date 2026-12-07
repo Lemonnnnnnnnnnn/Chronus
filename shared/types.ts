@@ -81,6 +81,8 @@ export interface SessionScope {
   categories?: string[]
   years?: number[]
   regions?: string[]
+  /** 出哪些题型；空/不填 = 不限（旧会话都没有这个字段）。默认练习从界面带「单选」进来 */
+  qtypes?: QType[]
   /**
    * 模拟卷：一套真题按卷面顺序整卷练习。设了它，模块/大类/年份/地区都不参与。
    */
@@ -149,6 +151,7 @@ export interface AttemptRecord {
   seq: number
   module: string
   category: string
+  qtype: QType
   result: AttemptResult
   timeMs: number
   timedOut: boolean
@@ -159,6 +162,8 @@ export interface AttemptRecord {
 export interface AttemptFilter {
   modules?: string[]
   categories?: string[]
+  /** 题型；空 = 不限 */
+  qtypes?: string[]
   /** 解题时长的档位，见 shared/duration.ts */
   durations?: string[]
   results?: AttemptResult[]
@@ -197,6 +202,8 @@ export interface BookMark {
   inWrongBook: boolean
   /** 不再练习：怎么组卷都不出 */
   retired: boolean
+  /** 蒙对：答对了但其实是猜的，留在练习池里继续出，手动取消才离开 */
+  guessed: boolean
 }
 
 /** 列表里的一道题：收藏页和错题本共用，标记都在，页面按需取 */
@@ -204,6 +211,7 @@ export interface BookQuestion {
   qid: string
   module: string
   category: string
+  qtype: QType
   starred: boolean
   inWrongBook: boolean
   retired: boolean
@@ -409,7 +417,7 @@ export const ANNOTATION_COLORS = ['yellow', 'green', 'blue', 'rose', 'purple'] a
 export type AnnotationColor = (typeof ANNOTATION_COLORS)[number]
 
 /** 批注挂在题库内容的哪一段：解析、题干、材料（选项是作答按钮，不做） */
-export type AnnotationField = 'analysis' | 'stem' | 'material'
+export type AnnotationField = 'analysis' | 'stem' | 'material' | 'notes'
 
 /**
  * 一条批注。锚定用「原文 + 前后文」：重新渲染时在正文里找 quote（prefix/suffix 用来消歧义），

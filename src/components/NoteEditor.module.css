@@ -4,6 +4,10 @@
  * 颜色/字体变量全部映射到设计 token —— 深色模式由 token 自动跟随，不需要单独写暗色覆盖。
  */
 .editor {
+  /* 纵向 flex：让 ProseMirror 可编辑区撑满整个框（见 .milkdown .editor 的 flex:1），
+     空白下半截也属于 contenteditable，点框的中间就能进入编辑 */
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   min-height: 96px;
@@ -12,6 +16,10 @@
 }
 
 .editor :global(.milkdown) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+
   --crepe-base-font-size: 14px;
   --crepe-font-default: var(--font-sans);
   --crepe-font-title: var(--font-sans);
@@ -36,12 +44,13 @@
   --crepe-color-on-inverse: var(--paper);
 }
 
-/* 正文区：贴住边框，字号行距跟笔记区原来的 textarea 一致 */
+/* 正文区：贴住边框，撑满框高；行距 1.6 比正文排版略紧，适合小框快写 */
 .editor :global(.milkdown .editor) {
+  flex: 1;
   padding: 8px 10px;
   margin: 0;
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.6;
   outline: none;
   overflow-wrap: anywhere;
 }

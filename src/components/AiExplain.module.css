@@ -13,13 +13,21 @@
   min-width: min(480px, calc(100vw - 32px));
   min-height: 360px;
   max-height: 85dvh;
-  overflow: auto;
-  padding: 20px 24px;
+  overflow: hidden;
+  padding: 0;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 16px 56px rgb(20 18 16 / 24%);
   resize: both;
+}
+
+/* 只在打开时铺 flex：dialog 关闭态靠 UA 的 display:none 隐藏，
+   无条件的 display:flex 会把没打开的弹窗也顶出来 */
+.dialog[open],
+.dialogLarge[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 .dialogLarge {
@@ -35,14 +43,41 @@
   background: rgb(0 0 0 / 40%);
 }
 
+/* header 固定在顶部，长内容只在 body 里滚动 */
 .dialogHeader {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  padding: 10px 12px 10px 24px;
+  border-bottom: 1px solid var(--line);
 }
 
 .dialogHeader strong {
   margin-right: auto;
+}
+
+.dialogBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+}
+
+.iconBtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--ink-3);
+}
+
+.iconBtn:hover {
+  border-color: var(--line-strong);
+  background: var(--tint);
+  color: var(--ink);
 }
 
 .note {
@@ -125,8 +160,15 @@
 @media (max-width: 520px) {
   .dialog,
   .dialogLarge {
-    padding: 16px;
     resize: none;
+  }
+
+  .dialogHeader {
+    padding: 8px 8px 8px 16px;
+  }
+
+  .dialogBody {
+    padding: 16px;
   }
 }
 

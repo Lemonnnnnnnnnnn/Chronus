@@ -151,8 +151,10 @@
   width: 100%;
   min-width: 0;
   min-height: 0;
-  height: calc(100vh - 180px);
-  max-height: calc(100vh - 180px);
+  /* 高度预算 = 顶栏 56 + 答题卡条 18 + 面板区上下内边距 40 + 吸底操作栏 72 = 186。
+     少算会让整页固定溢出几像素，多出一条页面级滚动条 */
+  height: calc(100vh - 186px);
+  max-height: calc(100vh - 186px);
 }
 
 .panels > [data-panel] {

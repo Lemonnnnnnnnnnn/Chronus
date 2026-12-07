@@ -161,15 +161,16 @@
   color: var(--accent);
 }
 
-/* 批注弹层：写文字、换颜色、删除 */
+/* 批注弹层：写文字（Milkdown，同整题笔记一套）、换颜色、删除。写得下也读得全 */
 .notePop {
   position: fixed;
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 288px;
-  padding: 10px;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  padding: 12px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   box-shadow: 0 16px 56px rgb(20 18 16 / 24%);
@@ -180,26 +181,28 @@
   gap: 6px;
 }
 
-.notePop textarea {
-  width: 100%;
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.notePop textarea:focus {
-  border-color: var(--accent);
-  outline: none;
+.notePop .noteEditor {
+  /* 两级类名压过 NoteEditor.module.css 的默认高度：弹层里要写得开、读得全 */
+  min-height: 240px;
+  max-height: 44dvh;
 }
 
 .noteActions {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.noteMeta {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.noteErr {
+  margin-left: auto;
+  color: var(--bad);
+  font-size: 12px;
 }
 
 /* 放大层：幕布、提示字、图片衬底的颜色都跟着主题走（见 tokens.css），暗色下不再是一块白板压在亮幕布上 */

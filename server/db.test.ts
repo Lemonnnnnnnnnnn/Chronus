@@ -15,7 +15,7 @@ test('openAppDb 在空目录里建库并跑完迁移', () => {
   for (const t of ['sessions', 'session_questions', 'attempts', 'favorites', 'notes', 'ai_cache', 'sync_state', 'app_settings', 'ai_sessions', 'ai_messages', 'annotations']) {
     assert.ok(tables.includes(t), `missing table ${t}`)
   }
-  assert.equal(row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 8)
+  assert.equal(row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 9)
 
   // 迁移 8 之后：session_questions 是单列主键、四张新同步表都有同步列
   const columnsOf = (t: string) =>
@@ -58,6 +58,6 @@ test('迁移重复执行是幂等的', () => {
   const file = path.join(dir, 'app.db')
   openAppDb(file).close()
   const again = openAppDb(file)
-  assert.equal(row<{ n: number }>(again, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 8)
+  assert.equal(row<{ n: number }>(again, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 9)
   again.close()
 })

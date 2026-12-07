@@ -1,4 +1,4 @@
-import type { CreateSessionBody, LimitKind, Session, SessionMode } from '../../shared/types'
+import type { CreateSessionBody, LimitKind, QType, Session, SessionMode } from '../../shared/types'
 import type { BankInfo } from '../../shared/types'
 import { formatDuration } from './format'
 
@@ -14,6 +14,8 @@ export interface SessionConfig {
   categories: string[]
   years: number[]
   regions: string[]
+  /** 出哪些题型；空数组 = 不限。默认只出单选，多选/判断要点了才进 */
+  qtypes: QType[]
   count: number
   limitKind: LimitKind
   /** 单题限时存秒数，整组限时也存秒数 */
@@ -36,10 +38,13 @@ export const DEFAULT_CONFIG: SessionConfig = {
   categories: [],
   years: [],
   regions: [],
+  qtypes: ['single'],
   count: 15,
   limitKind: 'none',
   limitSeconds: 60,
 }
+
+const QTYPES: QType[] = ['single', 'multi', 'judge']
 
 const KEY = 'chronus.config'
 
@@ -56,6 +61,7 @@ export function pruneConfig(c: SessionConfig, bank: BankInfo | null): SessionCon
     categories: c.categories.filter((x) => categories.has(x)),
     years: c.years.filter((y) => years.has(y)),
     regions: c.regions.filter((r) => regions.has(r)),
+    qtypes: c.qtypes.filter((t) => QTYPES.includes(t)),
   }
 }
 
@@ -71,6 +77,8 @@ export function loadConfig(bank?: BankInfo | null): SessionConfig {
       merged.categories = strings(raw.categories)
       merged.years = numbers(raw.years)
       merged.regions = strings(raw.regions)
+      // 旧存储里没有 qtypes：按当前默认走（只出单选）
+      merged.qtypes = Array.isArray(raw.qtypes) ? raw.qtypes.filter((x): x is QType => QTYPES.includes(x as QType)) : DEFAULT_CONFIG.qtypes
       merged.count = typeof raw.count === 'number' && raw.count >= 1 && raw.count <= 200 ? Math.round(raw.count) : DEFAULT_CONFIG.count
       merged.limitKind = raw.limitKind === 'per_question' || raw.limitKind === 'session' ? raw.limitKind : 'none'
       const [lo, hi] = LIMIT_RANGE[merged.limitKind === 'none' ? 'per_question' : merged.limitKind]
@@ -98,6 +106,7 @@ export function configBody(c: SessionConfig): CreateSessionBody {
   if (c.categories.length) scope.categories = c.categories
   if (c.years.length) scope.years = c.years
   if (c.regions.length) scope.regions = c.regions
+  if (c.qtypes.length) scope.qtypes = c.qtypes
   return {
     subject: 'xingce',
     mode: 'targeted',
@@ -117,11 +126,12 @@ export function matchQuery(c: SessionConfig): string {
   }
   add('years', c.years)
   add('regions', c.regions)
+  add('qtypes', c.qtypes)
   return qs.toString()
 }
 
-/** 年份筛选的说法：2024–2026 或 2024 */
-function yearsText(years: number[]): string {
+/** 年份筛选的说法：2024–2026 或 2024；空数组由调用方自己决定怎么说（首页写成「年份不限」） */
+export function yearsText(years: number[]): string {
   if (!years.length) return ''
   const sorted = [...years].sort((a, b) => a - b)
   return sorted.length > 1 ? `${sorted[0]}–${sorted[sorted.length - 1]}` : String(sorted[0])

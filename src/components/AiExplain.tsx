@@ -1,4 +1,5 @@
 import { Suspense, lazy, useRef, useState } from 'react'
+import { Maximize2, Minimize2, X } from 'lucide-react'
 import styles from './AiExplain.module.css'
 import type { AttemptView } from '../../shared/types'
 
@@ -19,10 +20,16 @@ export default function AiExplain(props: { sessionId: string; attempt: AttemptVi
       <dialog ref={dialog} data-lightbox className={large ? styles.dialogLarge : styles.dialog} aria-label="AI 解析">
         <header className={styles.dialogHeader}>
           <strong>AI 解析</strong>
-          <button type="button" className="btn btn--sm" onClick={() => setLarge(!large)}>{large ? '还原' : '放大'}</button>
-          <button type="button" className="btn btn--sm" onClick={() => dialog.current?.close()}>关闭</button>
+          <button type="button" className={styles.iconBtn} title={large ? '还原' : '放大'} aria-label={large ? '还原' : '放大'} onClick={() => setLarge(!large)}>
+            {large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+          <button type="button" className={styles.iconBtn} title="关闭" aria-label="关闭" onClick={() => dialog.current?.close()}>
+            <X size={16} />
+          </button>
         </header>
-        {opened && <Suspense fallback={<p role="status">正在加载 AI 解析…</p>}><AiContent {...props} /></Suspense>}
+        <div className={styles.dialogBody}>
+          {opened && <Suspense fallback={<p role="status">正在加载 AI 解析…</p>}><AiContent {...props} /></Suspense>}
+        </div>
       </dialog>
     </section>
   )

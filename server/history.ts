@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from './db'
 import { DURATIONS } from '../shared/duration'
-import type { AttemptFilter, AttemptPage, AttemptRecord, AttemptStat, AttemptResult } from '../shared/types'
+import type { AttemptFilter, AttemptPage, AttemptRecord, AttemptStat, AttemptResult, QType } from '../shared/types'
 
 /** 作答记录：按条件列出做过的题，回看时能直接跳到那一次作答。 */
 
@@ -12,6 +12,7 @@ interface AttemptRow {
   seq: number
   module: string
   category: string
+  qtype: string
   result: string
   time_ms: number
   timed_out: number
@@ -25,6 +26,7 @@ interface AttemptRow {
  */
 const COLUMNS = `
   a.id, a.qid, a.session_id, a.seq, COALESCE(a.module, '') AS module, COALESCE(a.category, '') AS category,
+  COALESCE(a.qtype, 'single') AS qtype,
   a.result, a.time_ms, a.timed_out, COALESCE(a.answered_at, a.updated_at) AS answered_at,
   CASE WHEN EXISTS (SELECT 1 FROM session_questions q WHERE q.session_id = a.session_id AND q.qid = a.qid)
        THEN (SELECT COUNT(*) FROM session_questions q WHERE q.session_id = a.session_id AND q.seq <= a.seq)
@@ -42,6 +44,7 @@ function toAttemptRecord(a: AttemptRow): AttemptRecord {
     seq: a.seq,
     module: a.module,
     category: a.category,
+    qtype: (a.qtype as QType) ?? 'single',
     result: a.result as AttemptResult,
     timeMs: a.time_ms,
     timedOut: !!a.timed_out,
@@ -94,6 +97,7 @@ function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[]
   }
   inList('a.module', f.modules)
   inList('a.category', f.categories)
+  inList("COALESCE(a.qtype, 'single')", f.qtypes)
   inList('a.result', f.results)
   if (f.durations?.length) {
     const ranges = DURATIONS.filter((d) => f.durations!.includes(d.id))

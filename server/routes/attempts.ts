@@ -29,6 +29,7 @@ const Modify = z.object({
 const List = z.object({
   modules: z.array(z.string()).optional(),
   categories: z.array(z.string()).optional(),
+  qtypes: z.array(z.enum(['single', 'multi', 'judge'])).optional(),
   durations: z.array(z.enum(durationIds)).optional(),
   results: z.array(z.enum(['correct', 'wrong', 'timeout'])).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -63,6 +64,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const parsed = Neighbors.safeParse({
       modules: c.req.queries('modules'),
       categories: c.req.queries('categories'),
+      qtypes: c.req.queries('qtypes'),
       durations: c.req.queries('durations'),
       results: c.req.queries('results'),
       session: c.req.query('session'),
@@ -86,6 +88,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const parsed = List.safeParse({
       modules: c.req.queries('modules'),
       categories: c.req.queries('categories'),
+      qtypes: c.req.queries('qtypes'),
       durations: c.req.queries('durations'),
       results: c.req.queries('results'),
       limit: c.req.query('limit') ?? 50,

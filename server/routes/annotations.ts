@@ -9,7 +9,7 @@ import { subjectOf } from './book'
 /** 批注挂在题库内容的哪一段；选项是作答按钮，不做 */
 const Create = z.object({
   qid: z.string().min(1),
-  field: z.enum(['analysis', 'stem', 'material']),
+  field: z.enum(['analysis', 'stem', 'material', 'notes']),
   quote: z.string().min(1).max(4000),
   prefix: z.string().max(120).default(''),
   suffix: z.string().max(120).default(''),

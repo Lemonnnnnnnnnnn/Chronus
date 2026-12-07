@@ -51,16 +51,9 @@ export default function App() {
     case 'settings':
       return <SettingsView />
     case 'practice':
-      // 以会话 id（和回看的题号）作为 key：换一组题、换一道题回看时整个答题页从头开始。
-      // ctx 是从哪个列表进来的（?from=…）：下一题沿列表走
-      return (
-        <PracticeView
-          key={route.seq ? `${route.id}/${route.seq}` : route.id}
-          id={route.id}
-          seq={route.seq}
-          ctx={route.query}
-        />
-      )
+      // key 只用会话 id：换一组题才整个答题页重来；回看的题号（seq）在页内跟着地址走，
+      // 整页重挂载会让每切一题都重新拉会话、闪一遍加载态。ctx 是从哪个列表进来的（?from=…）：下一题沿列表走
+      return <PracticeView key={route.id} id={route.id} seq={route.seq} ctx={route.query} />
     default:
       return (
         <Sheet>

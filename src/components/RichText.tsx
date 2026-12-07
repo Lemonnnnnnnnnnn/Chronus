@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { PenLine } from 'lucide-react'
 import { renderHtml } from '../lib/sanitize'
 import { ANNOTATION_COLORS, type Annotation, type AnnotationColor } from '../../shared/types'
+import NoteEditor from './NoteEditor'
 import styles from './RichText.module.css'
 
 export interface AnnotationDraft {
@@ -309,7 +310,20 @@ export default function RichText({ html, className, field, annotations, onCreate
   )
 }
 
-/** 点了已有高亮：写批注文字、换颜色、删除 */
+/** 旧笔记是纯文本：单独的换行补成 markdown 硬换行（行尾两空格），渲染时不会把行并成一行 */
+function toMarkdown(text: string): string {
+  return text
+    .split('\n')
+    .map((line, i, arr) => (i < arr.length - 1 && line.trim() !== '' && !line.endsWith('  ') ? `${line}  ` : line))
+    .join('\n')
+}
+
+const NOTE_MAX_LENGTH = 2000
+
+/**
+ * 点了已有高亮：写批注文字、换颜色、删除。
+ * 批注文字复用整题笔记的 Milkdown 编辑器（支持 markdown 和 LaTeX），失焦即存，Esc / 卸载时兜底补存。
+ */
 function NotePopover({
   annotation,
   x,
@@ -325,14 +339,37 @@ function NotePopover({
   onRemove?: (id: string) => void
   onClose: () => void
 }) {
-  const [note, setNote] = useState(annotation.note)
+  const [note, setNote] = useState(() => toMarkdown(annotation.note))
+  const [error, setError] = useState('')
+  const noteRef = useRef(note)
+  const onUpdateRef = useRef(onUpdate)
+  noteRef.current = note
+  onUpdateRef.current = onUpdate
+  // 失焦即存
+  const save = () => {
+    const onUpdateNow = onUpdateRef.current
+    if (!onUpdateNow || noteRef.current === annotation.note) return
+    onUpdateNow(annotation.id, { note: noteRef.current })
+  }
+  const change = (markdown: string) => {
+    setNote(markdown)
+    if (error) setError('')
+  }
+  // Esc 或点外面关闭时，编辑器来不及失焦保存，这里兜底补一刀；超长不存，只提示
   useEffect(() => {
     const close = () => onClose()
     document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [onClose])
-  const left = Math.max(8, Math.min(x, window.innerWidth - 296))
-  const top = Math.min(y + 6, window.innerHeight - 200)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      const text = noteRef.current
+      const onUpdateNow = onUpdateRef.current
+      if (onUpdateNow && text !== annotation.note && text.length <= NOTE_MAX_LENGTH) {
+        onUpdateNow(annotation.id, { note: text })
+      }
+    }
+  }, [onClose, annotation])
+  const left = Math.max(8, Math.min(x, window.innerWidth - Math.min(560, window.innerWidth - 32) - 8))
+  const top = Math.max(8, Math.min(y + 6, window.innerHeight - 380))
   return (
     <div
       className={styles.notePop}
@@ -353,18 +390,15 @@ function NotePopover({
           />
         ))}
       </div>
-      <textarea
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        rows={3}
-        maxLength={2000}
-        placeholder="为什么划这一段…"
+      <NoteEditor
+        value={toMarkdown(annotation.note)}
+        placeholder="为什么划这一段…支持 markdown 和 LaTeX（$x^2$）"
+        className={styles.noteEditor}
         autoFocus
+        onChange={change}
+        onBlur={save}
       />
       <div className={styles.noteActions}>
-        <button type="button" className="btn btn--sm" onClick={() => onUpdate?.(annotation.id, { note })} disabled={note === annotation.note}>
-          保存
-        </button>
         <button
           type="button"
           className="btn btn--sm"
@@ -378,6 +412,9 @@ function NotePopover({
         <button type="button" className="btn btn--sm btn--ghost" onClick={onClose}>
           收起
         </button>
+        {error
+          ? <span className={styles.noteErr} role="alert">{error}</span>
+          : <span className={styles.noteMeta}>{note.length}/{NOTE_MAX_LENGTH}</span>}
       </div>
     </div>
   )

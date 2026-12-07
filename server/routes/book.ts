@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { rows } from '../db'
-import { bookNeighbors, getBookMark, listBook, setBookMark } from '../book'
+import { bookNeighbors, getBookMark, guessedQids, listBook, setBookMark } from '../book'
 import { durationIds } from '../../shared/duration'
 import type { BookMark, BookQuestion } from '../../shared/types'
 import type { ApiDeps } from './index'
@@ -14,8 +14,13 @@ const Patch = z
     inWrongBook: z.boolean().optional(),
     /** 标 / 取消「不再练习」。没传就不动 */
     retired: z.boolean().optional(),
+    /** 标 / 取消「蒙对」。没传就不动 */
+    guessed: z.boolean().optional(),
   })
-  .refine((v) => v.starred !== undefined || v.inWrongBook !== undefined || v.retired !== undefined, '至少要改一项')
+  .refine(
+    (v) => v.starred !== undefined || v.inWrongBook !== undefined || v.retired !== undefined || v.guessed !== undefined,
+    '至少要改一项',
+  )
 
 /** 列表页进入题目后沿列表浏览：同筛选下某道题的前一道和后一道 */
 const Neighbors = z.object({
@@ -23,6 +28,7 @@ const Neighbors = z.object({
   qid: z.string().min(1),
   modules: z.array(z.string()).optional(),
   categories: z.array(z.string()).optional(),
+  qtypes: z.array(z.enum(['single', 'multi', 'judge'])).optional(),
   durations: z.array(z.enum(durationIds)).optional(),
 })
 
@@ -36,18 +42,18 @@ export function subjectOf(deps: ApiDeps, qid: string): string | null {
   return null
 }
 
-/** 到题库里查一批题的模块和大类 */
-function bankMeta(deps: ApiDeps, qids: string[]): Map<string, { module: string; category: string }> {
-  const out = new Map<string, { module: string; category: string }>()
+/** 到题库里查一批题的模块、大类和题型 */
+function bankMeta(deps: ApiDeps, qids: string[]): Map<string, { module: string; category: string; qtype?: string }> {
+  const out = new Map<string, { module: string; category: string; qtype?: string }>()
   for (const bank of Object.values(deps.banks)) {
     if (!bank.ready) continue
     for (let i = 0; i < qids.length; i += 500) {
       const part = qids.slice(i, i + 500)
-      for (const q of bank.query<{ qid: string; module: string; category: string }>(
-        `SELECT qid, module, category FROM questions WHERE qid IN (${part.map(() => '?').join(',')})`,
+      for (const q of bank.query<{ qid: string; module: string; category: string; qtype: string }>(
+        `SELECT qid, module, category, qtype FROM questions WHERE qid IN (${part.map(() => '?').join(',')})`,
         ...part,
       )) {
-        out.set(q.qid, { module: q.module ?? '', category: q.category ?? '' })
+        out.set(q.qid, { module: q.module ?? '', category: q.category ?? '', qtype: q.qtype })
       }
     }
   }
@@ -57,8 +63,9 @@ function bankMeta(deps: ApiDeps, qids: string[]): Map<string, { module: string; 
 /**
  * GET /api/book/neighbors  同筛选下某道题的前一道和后一道（列表里沿列表浏览用）
  * GET /api/book            带标记的题：错题本里的、收藏的、停练的，页面按标记各取所需
- * GET /api/book/:qid       这道题的收藏、错题本、停练状态
- * PUT /api/book/:qid       收藏 / 移出错题本，标 / 取消「不再练习」
+ * GET /api/book/guessed    所有标了「蒙对」的题 id（小结页一次拿全）
+ * GET /api/book/:qid       这道题的收藏、错题本、停练、蒙对状态
+ * PUT /api/book/:qid       收藏 / 移出错题本，标 / 取消「不再练习」「蒙对」
  */
 export function registerBook(api: Hono, deps: ApiDeps): void {
   // 要放在 /book/:qid 前面注册
@@ -68,14 +75,17 @@ export function registerBook(api: Hono, deps: ApiDeps): void {
       qid: c.req.query('qid'),
       modules: c.req.queries('modules'),
       categories: c.req.queries('categories'),
+      qtypes: c.req.queries('qtypes'),
       durations: c.req.queries('durations'),
     })
     if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
-    const { source, qid, modules, categories, durations } = parsed.data
-    return c.json(bookNeighbors(deps.db, (qids) => bankMeta(deps, qids), qid, { source, modules, categories, durations }))
+    const { source, qid, modules, categories, qtypes, durations } = parsed.data
+    return c.json(bookNeighbors(deps.db, (qids) => bankMeta(deps, qids), qid, { source, modules, categories, qtypes, durations }))
   })
 
   api.get('/book', (c) => c.json({ questions: listBook(deps.db, (qids) => bankMeta(deps, qids)) } satisfies { questions: BookQuestion[] }))
+
+  api.get('/book/guessed', (c) => c.json({ qids: guessedQids(deps.db) } satisfies { qids: string[] }))
 
   api.get('/book/:qid', (c) => c.json(getBookMark(deps.db, c.req.param('qid')) satisfies BookMark))
 

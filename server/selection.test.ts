@@ -29,11 +29,18 @@ function fixture() {
 const base = { count: 10, mode: 'mixed' as const }
 const groupOf = (qid: string) => (qid[0] === 'g' ? 'M1' : qid[0] === 'h' ? 'M2' : null)
 /** 没有任何作答记录和标记 */
-const none = (): QuestionStatus => ({ seen: new Set(), wrong: new Set(), starred: new Set(), book: new Set(), retired: new Set() })
-const status = (seen: string[], book: string[] = [], retired: string[] = []): QuestionStatus => {
+const none = (): QuestionStatus => ({ seen: new Set(), wrong: new Set(), starred: new Set(), book: new Set(), guessed: new Set(), retired: new Set() })
+const status = (seen: string[], book: string[] = [], retired: string[] = [], guessed: string[] = []): QuestionStatus => {
   const wrong = new Set(book)
   const starred = new Set<string>()
-  return { seen: new Set(seen), wrong, starred, book: new Set([...wrong, ...starred]), retired: new Set(retired) }
+  return {
+    seen: new Set(seen),
+    wrong,
+    starred,
+    book: new Set([...wrong, ...starred]),
+    guessed: new Set(guessed),
+    retired: new Set(retired),
+  }
 }
 const ALL = ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3', 'z1', 's1', 's2', 's3']
 
@@ -105,6 +112,22 @@ test('练习池是固定的：都做过又都不在习题本里，就一道也�
   assert.deepEqual(pickQuestions(src, status(ALL), { ...base, count: 50 }), [])
   // 收录一道，练习池里就只有它
   assert.deepEqual(pickQuestions(src, status(ALL, ['s3']), { ...base, count: 50 }), ['s3'])
+  src.db.close()
+})
+
+test('蒙对的题留在练习池里：做过又不在习题本，标了蒙对就再出', () => {
+  const src = fixture()
+  // 全部做过又不在习题本：一道都不出
+  assert.deepEqual(pickQuestions(src, status(ALL), { ...base, count: 50 }), [])
+  // s1 标了蒙对：练习池里就只有它
+  assert.deepEqual(pickQuestions(src, status(ALL, [], [], ['s1']), { ...base, count: 50 }), ['s1'])
+  // 材料组里有一道蒙对：整组再出
+  assert.deepEqual(
+    [...pickQuestions(src, status(ALL, [], [], ['g2']), { ...base, count: 50 })].sort(),
+    ['g1', 'g2', 'g3', 'g4', 'g5'],
+  )
+  // 没做过的够用时，蒙对的排在后面不出
+  assert.deepEqual(pickQuestions(src, status(['s1', 's2', 's3', 'z1'], [], [], ['s2']), { ...base, count: 3 }).sort(), ['h1', 'h2', 'h3'])
   src.db.close()
 })
 

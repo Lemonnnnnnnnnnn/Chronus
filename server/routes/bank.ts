@@ -13,6 +13,7 @@ const Query = z.object({
   categories: z.array(z.string()).optional(),
   years: z.array(z.coerce.number().int()).optional(),
   regions: z.array(z.string()).optional(),
+  qtypes: z.array(z.enum(['single', 'multi', 'judge'])).optional(),
 })
 
 /**
@@ -42,6 +43,7 @@ export function registerBank(api: Hono, deps: ApiDeps): void {
       categories: c.req.queries('categories'),
       years: c.req.queries('years'),
       regions: c.req.queries('regions'),
+      qtypes: c.req.queries('qtypes'),
     })
     if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
     const { subject, ...scope } = parsed.data

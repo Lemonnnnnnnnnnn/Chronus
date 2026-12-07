@@ -1,5 +1,5 @@
 import { Group, Panel, Separator, type Layout } from 'react-resizable-panels'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pause, Play } from 'lucide-react'
 import type {
   AttemptNeighbors,
@@ -21,9 +21,10 @@ import ThemeButton from '../components/ThemeButton'
 import { type AnnotationDraft } from '../components/RichText'
 import { useAnnotations } from '../lib/annotations'
 import type { AnnotationField } from '../../shared/types'
-import { api } from '../lib/api'
+import { api, imgUrl } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { formatClock, formatDuration, paceText } from '../lib/format'
+import { getNavNeighbors } from '../lib/listNav'
 import { useNow } from '../hooks/useNow'
 import { usePrefs } from '../lib/prefs'
 import { useHashPath } from '../lib/router'
@@ -32,6 +33,8 @@ import styles from './PracticeView.module.css'
 // 题目和解析在页面生存期内缓存：同一组里来回翻看不重复请求
 const questionCache = new Map<string, QuestionPublic>()
 const resultCache = new Map<string, QuestionResult>()
+// 会话详情也缓存一份：回看沿着记录翻页时常跨会话，先显旧详情再后台刷新，页面不用闪「正在准备题目」
+const sessionCache = new Map<string, SessionDetail>()
 
 async function cached<T>(cache: Map<string, T>, key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
@@ -39,6 +42,22 @@ async function cached<T>(cache: Map<string, T>, key: string, load: () => Promise
   const value = await load()
   cache.set(key, value)
   return value
+}
+
+// 富文本里的 /img/ 图片提前拉一遍：翻到这道题时图已经在缓存里，内容不会一块一块弹出来
+const IMG_SRC = /src=["'](\/img\/[^"']+)["']/g
+
+function warmImages(htmls: Array<string | null | undefined>): void {
+  for (const html of htmls) {
+    if (!html || !html.includes('/img/')) continue
+    for (const m of html.matchAll(IMG_SRC)) {
+      try {
+        new Image().src = imgUrl(m[1])
+      } catch {
+        // 只是预热：bootstrap 还没完成（imgUrl 抛错）或地址不对都无所谓，渲染时会正常加载
+      }
+    }
+  }
 }
 
 type Phase = AnswerPhase | 'loading' | 'submitted' | 'ended'
@@ -68,9 +87,10 @@ function loadPanelLayout(id: string, fallback: Layout): Layout {
 export default function PracticeView({ id, seq, ctx }: { id: string; seq?: number; ctx?: string }) {
   const [, navigate] = useHashPath()
   const [prefs] = usePrefs()
-  const [detail, setDetail] = useState<SessionDetail | null>(null)
+  // 会话详情和起始题号直接从缓存起：跨会话回看、从首页继续时组件重挂，首帧就有内容可画
+  const [detail, setDetail] = useState<SessionDetail | null>(() => sessionCache.get(id) ?? null)
   const [fatal, setFatal] = useState<string | null>(null)
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState(() => (seq !== undefined ? Math.max(seq - 1, 0) : 0))
   const [question, setQuestion] = useState<QuestionPublic | null>(null)
   const [phase, setPhase] = useState<Phase>('loading')
   const [selection, setSelection] = useState<string[]>([])
@@ -145,7 +165,10 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     return { from, params: p }
   }, [ctx])
   // 已结束的会话里回看时，下一题/回看沿着来源列表走
-  const libNav = !!libFrom && closed
+  // 从列表页进来就沿列表导航，会话没结束也一样——列表里点进来的意图是浏览记录，不是回去改答案
+  const libNav = !!libFrom
+  // 这条记录在可见列表里的邻居和序号（列表页登记的）
+  const navEntry = libNav && meta ? getNavNeighbors(`${id}:${meta.seq + 1}`) : undefined
   const [neighbors, setNeighbors] = useState<AttemptNeighbors | null>(null)
   const neighborKey = libNav && qid ? `${libFrom}:${qid}` : null
   useEffect(() => {
@@ -166,6 +189,25 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     api.get<AttemptNeighbors>(`/api/${from === 'history' ? 'attempts/neighbors' : 'book/neighbors'}?${qs}`).then(
       (n) => {
         if (!cancelled) setNeighbors(n)
+        // 顺手把前一条 / 后一条的会话详情和题面预取好：沿列表翻页时直接就是现成的
+        for (const neighbor of [n.prev, n.next]) {
+          if (!neighbor) continue
+          if (!sessionCache.has(neighbor.sessionId)) {
+            api.get<SessionDetail>(`/api/sessions/${neighbor.sessionId}`).then(
+              (d) => sessionCache.set(neighbor.sessionId, d),
+              () => {},
+            )
+          }
+          if (!questionCache.has(neighbor.qid)) {
+            api.get<QuestionPublic>(`/api/questions/${neighbor.qid}`).then(
+              (q) => {
+                questionCache.set(neighbor.qid, q)
+                warmImages([q.stem, q.material, ...q.options.map((o) => o.html)])
+              },
+              () => {},
+            )
+          }
+        }
       },
       () => {
         if (!cancelled) setNeighbors({ prev: null, next: null })
@@ -178,7 +220,9 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
 
   /** 沿来源列表翻到前一道 / 后一道；后一道到头了就回列表 */
   const goNeighbor = (dir: 'prev' | 'next'): void => {
-    const n = neighbors?.[dir]
+    // 列表页按可见顺序（分组的）登记的邻居优先——登记过的 null（列表到头）也算数；
+    // 直链进来没有缓存条目，才退回服务端的时间排序
+    const n = navEntry ? navEntry[dir] : neighbors?.[dir]
     if (!n) {
       if (dir === 'next') navigate(`/${libFrom}/list?${libParams.toString()}`)
       return
@@ -195,84 +239,135 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const editingMs = editing && attempt ? attempt.timeMs : 0
 
   // ---------- 载入会话 ----------
+  // 初始值已经摆了缓存里的详情（如有），这里后台刷新一次拿最新状态；
+  // 落位（index、小结）由下面的地址落位效果统一处理
   useEffect(() => {
     let cancelled = false
+    setFatal(null)
     api
       .get<SessionDetail>(`/api/sessions/${id}`)
       .then((d) => {
         if (cancelled) return
-        const firstUnanswered = d.questions.findIndex((q) => !d.attempts[q.qid])
-        const start = seq ? seq - 1 : firstUnanswered === -1 ? d.questions.length - 1 : firstUnanswered
-        setIndex(Math.min(Math.max(start, 0), Math.max(d.questions.length - 1, 0)))
+        sessionCache.set(id, d)
         setDetail(d)
-        // 已经结束的会话直接看小结；带题号进来的是回看某一道题
-        if (d.session.status !== 'active' && !seq) setSummary(true)
       })
       .catch((err: unknown) => {
-        if (!cancelled) setFatal(describeError(err))
+        // 缓存里有旧详情顶着就不算失败：保持现状，等下次进来再试
+        if (!cancelled && !sessionCache.get(id)) setFatal(describeError(err))
       })
     return () => {
       cancelled = true
     }
   }, [id])
 
+  // ---------- 地址落位 ----------
+  // 会话就绪后按地址摆位置：带题号是回看那一题（回看翻页走地址，seq 变了也在这里切）；
+  // 不带题号时，进行中的会话跳到第一道没答的题，已结束的直接看小结——和刚进来一次的落位一样。
+  // 提交会更新 detail 但地址没变，靠 placedKey 不重复落位，不打断用户正在看的题。
+  // 用 layout 效果：重挂进来的首帧就把题目摆到位，不闪加载态
+  const placedKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const d = detail
+    if (!d || d.session.id !== id) return
+    const key = `${id}:${seq ?? ''}`
+    if (placedKey.current === key) return
+    placedKey.current = key
+    if (seq !== undefined) {
+      setSummary(false)
+      setIndex(Math.min(Math.max(seq - 1, 0), Math.max(d.questions.length - 1, 0)))
+    } else if (d.session.status !== 'active') {
+      setSummary(true)
+    } else {
+      const firstUnanswered = d.questions.findIndex((q) => !d.attempts[q.qid])
+      setIndex(firstUnanswered === -1 ? d.questions.length - 1 : firstUnanswered)
+      setSummary(false)
+    }
+  }, [seq, detail, id])
+
   // ---------- 载入当前题，交卷后才加载解析 ----------
-  useEffect(() => {
+  // 同样用 layout 效果：缓存命中时同步落状态，浏览器画帧之前旧题已经换成新题
+  useLayoutEffect(() => {
     if (!qid) return
     const current = detailRef.current
     if (!current) return
     let cancelled = false
     const attempt = current.attempts[qid]
-    setPhase('loading')
-    setSelection([])
-    setReveal(null)
-    setError(null)
-    setConfirmExit(false)
-    setPaused(false)
-    setEditing(false)
+    const needsResult = (closed || libFrom) && !!attempt
 
-    Promise.all([
-      cached(questionCache, qid, () => api.get<QuestionPublic>(`/api/questions/${qid}`)),
-      closed && attempt ? cached(resultCache, qid, () => api.get<QuestionResult>(`/api/questions/${qid}/result`)) : null,
-    ]).then(
-      ([q, r]) => {
-        if (cancelled) return
-        accrued.current = pendingTime.current.get(qid) ?? 0
-        setQuestion(q)
-        if (attempt && r) {
-          setReveal({ ...r, answer: attempt.answer })
-          setFrozenMs(attempt.timeMs)
-          shownAt.current = 0
-          setPhase('revealed')
-        } else if (!closed && attempt) {
-          // 会话进行中回到已答的题：直接进修改状态——回看多半是为了改答案，选项是当时的作答
-          setSelection(attempt.chosen?.split('') ?? [])
-          setFrozenMs(attempt.timeMs)
-          shownAt.current = Date.now()
-          setEditing(true)
-          setPhase('answering')
-        } else if (closed) {
-          // 结束的会话里没答的题：只看题面。答案不给——这道题以后还会再出到
-          shownAt.current = 0
-          setPhase('ended')
-        } else {
-          shownAt.current = Date.now()
-          setPhase('answering')
-        }
-        window.scrollTo(0, 0)
-      },
-      (err: unknown) => {
-        if (cancelled) return
-        setError(describeError(err))
+    /** 题就绪后的四个去向：回看已答（带解析）、进修改态、看没答的题、开始作答 */
+    const apply = (q: QuestionPublic, r: QuestionResult | null): void => {
+      if (cancelled) return
+      accrued.current = pendingTime.current.get(qid) ?? 0
+      setQuestion(q)
+      setSelection([])
+      setReveal(null)
+      setError(null)
+      setConfirmExit(false)
+      setPaused(false)
+      setEditing(false)
+      if (attempt && r) {
+        setReveal({ ...r, answer: attempt.answer })
+        setFrozenMs(attempt.timeMs)
         shownAt.current = 0
-      },
-    )
+        setPhase('revealed')
+      } else if (!closed && attempt && !libFrom) {
+        // 会话进行中回到已答的题：直接进修改状态——回看多半是为了改答案，选项是当时的作答
+        // 从列表页进来的不算：那是浏览记录，按回看走
+        setSelection(attempt.chosen?.split('') ?? [])
+        setFrozenMs(attempt.timeMs)
+        shownAt.current = Date.now()
+        setEditing(true)
+        setPhase('answering')
+      } else if (closed) {
+        // 结束的会话里没答的题：只看题面。答案不给——这道题以后还会再出到
+        shownAt.current = 0
+        setPhase('ended')
+      } else {
+        shownAt.current = Date.now()
+        setPhase('answering')
+      }
+      warmImages([q.stem, q.material, ...q.options.map((o) => o.html)])
+      if (r) warmImages([r.analysis])
+      window.scrollTo(0, 0)
+    }
 
-    // 预取下一题
+    // 缓存命中就同步落状态：这一帧里旧题直接换成新题，不再闪「正在载入题目」
+    const hitQ = questionCache.get(qid)
+    const hitR = needsResult ? (resultCache.get(qid) ?? null) : null
+    if (hitQ && (!needsResult || hitR)) {
+      apply(hitQ, hitR)
+    } else {
+      setPhase('loading')
+      setSelection([])
+      setReveal(null)
+      setError(null)
+      setConfirmExit(false)
+      setPaused(false)
+      setEditing(false)
+      Promise.all([
+        cached(questionCache, qid, () => api.get<QuestionPublic>(`/api/questions/${qid}`)),
+        needsResult ? cached(resultCache, qid, () => api.get<QuestionResult>(`/api/questions/${qid}/result`)) : null,
+      ]).then(
+        ([q, r]) => apply(q, r),
+        (err: unknown) => {
+          if (cancelled) return
+          setError(describeError(err))
+          shownAt.current = 0
+        },
+      )
+    }
+
+    // 预取下一题的题面、图片和（已答时的）解析：翻过去的时候内容直接同步就绪，不再闪加载态
     const nextMeta = current.questions[index + 1]
-    if (nextMeta && !questionCache.has(nextMeta.qid)) {
-      api.get<QuestionPublic>(`/api/questions/${nextMeta.qid}`).then(
-        (q) => questionCache.set(nextMeta.qid, q),
+    if (nextMeta) {
+      const nextNeedsResult = (closed || libFrom) && !!current.attempts[nextMeta.qid]
+      void Promise.all([
+        cached(questionCache, nextMeta.qid, () => api.get<QuestionPublic>(`/api/questions/${nextMeta.qid}`)),
+        nextNeedsResult
+          ? cached(resultCache, nextMeta.qid, () => api.get<QuestionResult>(`/api/questions/${nextMeta.qid}/result`))
+          : null,
+      ]).then(
+        ([q]) => warmImages([q.stem, q.material, ...q.options.map((o) => o.html)]),
         () => {},
       )
     }
@@ -284,7 +379,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         shownAt.current = 0
       }
     }
-  }, [qid, index, closed])
+  }, [qid, index, closed, libFrom])
 
   // ---------- 计时 ----------
   const now = useNow(phase === 'answering')
@@ -336,11 +431,19 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         timedOut,
       })
       resultCache.set(question.qid, outcome)
+      // 解析列回看时直接可用，图也提前拉好
+      warmImages([outcome.analysis])
       pendingTime.current.delete(question.qid)
       setSelection(outcome.attempt.chosen?.split('') ?? [])
       phaseRef.current = 'submitted'
       setPhase('submitted')
-      setDetail((d) => (d ? { ...d, session: outcome.session, attempts: { ...d.attempts, [question.qid]: outcome.attempt } } : d))
+      // 详情缓存跟着更新：下次回看这组题时缓存里的作答就是最新的
+      setDetail((d) => {
+        if (!d) return d
+        const next = { ...d, session: outcome.session, attempts: { ...d.attempts, [question.qid]: outcome.attempt } }
+        sessionCache.set(id, next)
+        return next
+      })
       if (outcome.session.status !== 'active') {
         setSummary(true)
       } else if (index + 1 < detail.questions.length) {
@@ -387,7 +490,12 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       setFrozenMs(outcome.attempt.timeMs)
       shownAt.current = 0
       setEditing(false)
-      setDetail((d) => (d ? { ...d, attempts: { ...d.attempts, [question.qid]: outcome.attempt } } : d))
+      setDetail((d) => {
+        if (!d) return d
+        const next = { ...d, attempts: { ...d.attempts, [question.qid]: outcome.attempt } }
+        sessionCache.set(id, next)
+        return next
+      })
       setPhase('submitted')
     } catch (err) {
       // 没改成功就留在修改状态，选择还挂着，可以直接再提交
@@ -445,6 +553,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     setError(null)
     try {
       const finished = await api.post<SessionDetail>(`/api/sessions/${id}/finish`)
+      sessionCache.set(id, finished)
       setDetail(finished)
       setSummary(true)
     } catch (err) {
@@ -642,7 +751,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   })
   const hasMaterial = !!question?.material
   const split = hasMaterial && materialOpen
-  const revealed = closed && phase === 'revealed' && !!reveal
+  // 回看态：会话已结束，或者从列表页进来浏览某次作答（会话没结束也算）
+  const revealed = (closed || libNav) && phase === 'revealed' && !!reveal
   const reviewing = seq !== undefined
   const panelLayoutId = split && revealed ? 'material-question-analysis' : split ? 'material-question' : 'question-analysis'
   const defaultPanelLayout: Layout = split && revealed
@@ -708,7 +818,13 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
             {[question.region, question.year].filter(Boolean).join(' · ')}
           </span>
           <span className={styles.metaRight}>
-            <BookMarkButtons mark={book.mark} onToggle={book.toggle} onRetire={book.retire} />
+            <BookMarkButtons
+              mark={book.mark}
+              onToggle={book.toggle}
+              onRetire={book.retire}
+              onGuess={book.guess}
+              guessable={attempt?.result === 'correct'}
+            />
             <span className={`${styles.no} num`}>NO. {String(index + 1).padStart(3, '0')}</span>
           </span>
         </div>
@@ -779,10 +895,19 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         />
       </section>
 
-      {attempt && <AiExplain key={question.qid} sessionId={id} attempt={attempt} />}
+      {/* key 带组件前缀：两处都用 qid 会造成兄弟 key 重复，切题时 React 匹配错乱、旧节点残留 */}
+      {attempt && <AiExplain key={`ai-${question.qid}`} sessionId={id} attempt={attempt} />}
 
-      <QuestionNote key={question.qid} qid={question.qid} />
-      {reveal.deep && <Notes data={reveal.deep} />}
+      <QuestionNote key={`note-${question.qid}`} qid={question.qid} />
+      {reveal.deep && (
+        <Notes
+          data={reveal.deep}
+          annotations={annFor('notes')}
+          onCreate={createAnnotation('notes')}
+          onUpdate={annotations.update}
+          onRemove={annotations.remove}
+        />
+      )}
     </aside>
   )
 
@@ -797,24 +922,35 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           <b>{question?.module ?? meta?.module}</b> · {question?.category ?? meta?.category}
         </span>
         <div className={styles.right}>
-          {phase === 'answering' && (
-            <button
-              type="button"
-              className={styles.pauseBtn}
-              onClick={() => (paused ? resume() : pause())}
-              title={paused ? '继续作答（P）' : '暂停：计时停、内容盖住（P）'}
-            >
-              {paused ? <Play size={13} strokeWidth={1.75} aria-hidden /> : <Pause size={13} strokeWidth={1.75} aria-hidden />}
-              {paused ? '继续' : '暂停'}
-            </button>
+          {libNav ? (
+            // 记录浏览态：不显示做题的计时器和会话题号，显示这条记录在列表里的位置
+            navEntry && (
+              <span className={`${styles.count} num`}>
+                第 <b>{navEntry.index + 1}</b> / {navEntry.total} 条
+              </span>
+            )
+          ) : (
+            <>
+              {phase === 'answering' && (
+                <button
+                  type="button"
+                  className={styles.pauseBtn}
+                  onClick={() => (paused ? resume() : pause())}
+                  title={paused ? '继续作答（P）' : '暂停：计时停、内容盖住（P）'}
+                >
+                  {paused ? <Play size={13} strokeWidth={1.75} aria-hidden /> : <Pause size={13} strokeWidth={1.75} aria-hidden />}
+                  {paused ? '继续' : '暂停'}
+                </button>
+              )}
+              {limit?.kind === 'session' && phase !== 'ended' && <span className={styles.limitTag}>整组剩余</span>}
+              {phase !== 'ended' && (
+                <span className={`${styles.timer} num ${late ? styles.late : ''}`}>{formatClock(clockMs)}</span>
+              )}
+              <span className={`${styles.count} num`}>
+                <b>{String(index + 1).padStart(2, '0')}</b> / {detail.questions.length}
+              </span>
+            </>
           )}
-          {limit?.kind === 'session' && phase !== 'ended' && <span className={styles.limitTag}>整组剩余</span>}
-          {phase !== 'ended' && (
-            <span className={`${styles.timer} num ${late ? styles.late : ''}`}>{formatClock(clockMs)}</span>
-          )}
-          <span className={`${styles.count} num`}>
-            <b>{String(index + 1).padStart(2, '0')}</b> / {detail.questions.length}
-          </span>
           <ThemeButton />
         </div>
       </header>
@@ -834,16 +970,19 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           </div>
         </div>
       )}
-      <div className={styles.rulerWrap}>
-        <Ruler
-          states={ticks}
-          current={index}
-          onSelect={(i) => {
-            const target = detail.questions[i]
-            if (i === index || (target && (closed || detail.attempts[target.qid]))) goTo(i)
-          }}
-        />
-      </div>
+      {/* 会话答题卡：浏览记录时没有意义，不渲染 */}
+      {!libNav && (
+        <div className={styles.rulerWrap}>
+          <Ruler
+            states={ticks}
+            current={index}
+            onSelect={(i) => {
+              const target = detail.questions[i]
+              if (i === index || (target && (closed || detail.attempts[target.qid]))) goTo(i)
+            }}
+          />
+        </div>
+      )}
 
       {error && (
         <div className={styles.error} role="alert">
