@@ -6,6 +6,7 @@ import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
 import QuestionRow from '../components/QuestionRow'
+import GroupRow from '../components/GroupRow'
 import { api } from '../lib/api'
 import {
   COUNTS,
@@ -278,22 +279,7 @@ export default function HomeView() {
             <ul className={styles.resumeList}>
               {groups.groups.map((g) => (
                 <li key={g.session.id}>
-                  <button
-                    type="button"
-                    className={styles.resume}
-                    title="回到这一组的第 1 题回看"
-                    onClick={() => navigate(`/practice/${g.session.id}/1`)}
-                  >
-                    <span>
-                      <span className={styles.resumeTitle}>{describeScope(g.session)}</span>
-                      <span className={styles.resumeSub}>
-                        {g.modules.length ? g.modules.join(' · ') : '混合练习'} · {g.session.total} 题 · 答对{' '}
-                        <span className="num">{g.session.correct}</span>
-                      </span>
-                      <span className={styles.resumeSub}>{formatAgo(g.session.endedAt ?? g.session.startedAt)}</span>
-                    </span>
-                    <span className={styles.resumeGo}>回看 →</span>
-                  </button>
+                  <GroupRow group={g} />
                 </li>
               ))}
             </ul>
@@ -301,7 +287,7 @@ export default function HomeView() {
             <p className={styles.resumeSub}>{groups ? '还没有做过的题组' : '正在加载…'}</p>
           )}
           {groups?.groups.length ? (
-            <a className={styles.recentAll} href="#/history/list?tab=groups">
+            <a className={styles.recentAll} href="#/groups">
               全部题组 →
             </a>
           ) : null}

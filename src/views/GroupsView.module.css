@@ -1,0 +1,175 @@
+/* 题组记录页：两栏铺满纸面。左栏题组卡片（白格子压在制图纸上，和首页选题格子同一套观感），
+   右栏选中那一组的作答明细（复用 QuestionRow 的格子）。中间一条发丝线分栏。 */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  align-items: start;
+  width: 100%;
+  padding: 16px 0 40px;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pane + .pane {
+  padding-left: 24px;
+  border-left: 1px solid var(--line-strong);
+}
+
+/* ---------- 左栏：题组卡片 ---------- */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: baseline;
+  padding: 0 0 4px;
+}
+
+.title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.sub {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'title time'
+    'meta  meta';
+  gap: 4px 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+}
+
+.card:hover {
+  background: var(--accent-soft);
+}
+
+.cardOn,
+.cardOn:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.cardTitle {
+  grid-area: title;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardTime {
+  grid-area: time;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cardMeta {
+  grid-area: meta;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* ---------- 右栏：这一组的作答 ---------- */
+.detailHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: baseline;
+  padding: 0 0 4px;
+}
+
+.detailTitle {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.detailMeta {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.detailGo {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.detailGo:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.empty {
+  margin: 0;
+  padding: 28px 0;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.error {
+  margin: 0;
+  color: var(--bad);
+  font-size: 14px;
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+@media (max-width: 980px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .pane + .pane {
+    margin-top: 20px;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--line-strong);
+    padding-top: 16px;
+  }
+}

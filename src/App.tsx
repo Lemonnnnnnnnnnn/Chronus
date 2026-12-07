@@ -5,6 +5,7 @@ import PapersView from './views/PapersView'
 import WrongBookView from './views/WrongBookView'
 import StarredView from './views/StarredView'
 import HistoryView from './views/HistoryView'
+import GroupsView from './views/GroupsView'
 import SettingsView from './views/SettingsView'
 import HomeView from './views/HomeView'
 import { bootstrap } from './lib/api'
@@ -48,6 +49,8 @@ export default function App() {
       return <StarredView />
     case 'history':
       return <HistoryView />
+    case 'groups':
+      return <GroupsView />
     case 'settings':
       return <SettingsView />
     case 'practice':

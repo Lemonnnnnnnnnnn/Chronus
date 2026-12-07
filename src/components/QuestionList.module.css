@@ -637,47 +637,69 @@
   }
 }
 
-/* ---------- 历史页的视图切换：按题 / 按题组 ---------- */
-.seg {
-  display: inline-flex;
-  gap: 0;
-  margin-left: 12px;
-  border: 1px solid var(--line-strong);
+/* ---------- 历史页统计卡下面的「最近题组」预览：和上面的统计卡同一套白格子 ---------- */
+.groupSection {
+  margin-top: 4px;
 }
 
-.seg button {
-  padding: 4px 12px;
-  border: 0;
-  background: none;
-  color: var(--ink-3);
-  font-size: 13px;
-}
-
-.seg button + button {
-  border-left: 1px solid var(--line-strong);
-}
-
-.seg button:hover {
-  color: var(--accent);
-}
-
-.segOn,
-.segOn:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-/* ---------- 题组行：点进该组的第 1 题回看 ---------- */
-.groupRow {
+.sectionHead {
   display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  width: 100%;
-  padding: 13px 4px;
+  gap: 12px;
+  align-items: baseline;
+  padding: 0 0 8px;
+}
+
+.sectionHead .label {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.moreLink {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.moreLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 题组格：白底、发丝线分格（和 .lvCard 同一语言）。等宽等高，末行不足的格子不拉伸——
+   auto-fill 而不是 auto-fit，末尾留空位也不把已有的格子撑宽 */
+.groupGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.groupGrid > li {
+  display: grid;
+  min-width: 0;
+}
+
+.groupRow {
+  display: grid;
+  align-content: start;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'title go'
+    'meta  meta';
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 12px 14px;
   border: 0;
-  border-bottom: 1px solid var(--line);
-  background: none;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface);
   color: var(--ink);
   text-align: left;
 }
@@ -688,7 +710,8 @@
 }
 
 .groupRowTitle {
-  display: block;
+  grid-area: title;
+  min-width: 0;
   overflow: hidden;
   font-size: 15px;
   font-weight: 600;
@@ -697,17 +720,18 @@
   white-space: nowrap;
 }
 
-.groupRowMeta {
-  display: block;
-  margin-top: 2px;
-  color: var(--ink-3);
-  font-size: 13px;
-}
-
+/* 两列：标题占满剩余宽度，「回看」贴右；宽格子也不会把「回看」甩到中间 */
 .groupRowGo {
-  flex-shrink: 0;
+  grid-area: go;
   align-self: center;
   color: var(--accent);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.groupRowMeta {
+  grid-area: meta;
+  color: var(--ink-2);
+  font-size: 13px;
 }

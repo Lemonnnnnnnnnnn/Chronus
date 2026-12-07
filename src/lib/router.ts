@@ -38,6 +38,8 @@ export type Route =
   | { name: 'history'; list?: boolean; modules?: string[]; categories?: string[] }
   /** 整套练习：选一套真题整卷按卷面顺序练 */
   | { name: 'papers' }
+  /** 题组记录：已结束的练习会话列表 */
+  | { name: 'groups' }
   | { name: 'settings' }
   | { name: 'not-found' }
 
@@ -64,6 +66,7 @@ export function parseRoute(path: string): Route {
   if (head === 'starred') return bookRoute('starred', seg, qs)
   if (head === 'history') return bookRoute('history', seg, qs)
   if (head === 'papers' && seg.length === 1) return { name: 'papers' }
+  if (head === 'groups' && seg.length === 1) return { name: 'groups' }
   if (head === 'settings' && seg.length === 1) return { name: 'settings' }
   return { name: 'not-found' }
 }
@@ -74,8 +77,6 @@ export interface LibraryRoute {
   list: boolean
   modules: string[]
   categories: string[]
-  /** 历史列表的另一种视图：按题组。深链从 ?tab=groups 进来（只有历史有这个视图） */
-  tab?: 'groups'
 }
 
 export function parseLibraryRoute(path: string, name: 'wrong' | 'starred' | 'history'): LibraryRoute {
@@ -88,6 +89,5 @@ export function parseLibraryRoute(path: string, name: 'wrong' | 'starred' | 'his
     list: seg[1] === 'list' || seg[0] === 'book',
     modules: qs.getAll('modules'),
     categories: qs.getAll('categories'),
-    tab: name === 'history' && qs.get('tab') === 'groups' ? 'groups' : undefined,
   }
 }
