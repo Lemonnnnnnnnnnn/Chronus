@@ -100,6 +100,18 @@ const DEPENDS_ON_MATERIAL =
 const ASKS_TABLE_DATA =
   /(19|20)\d{2}\s*年?\s*[-—~–至到]?\s*(?:(19|20)?\d{2}\s*年?)?[^。？?]{0,24}(GDP|进出口|总额|增量|占比|比重|收入|人数|数量|消费|票房|存量|增速|出货量|投资额)/
 
+/** 源库把「疑点/纠错」类 markdown callout（> [!warning] …）混进了材料正文，会提前泄露答案取向，全部剥掉 */
+function stripCallouts(html: string): string {
+  const before = html
+  const stripped = html
+    // 尾部的 callout 块（源库就是这么拼的）：从首个引用行一直吞到串尾
+    .replace(/\n*\s*> \[!\w+\][\s\S]*$/, '')
+    // 万一夹在中间：只吞连续的引用行，不碰后面的正文
+    .replace(/(?:^|\n)\s*> \[!\w+\][^\n]*(?:\n\s*>[^\n]*)*/g, '')
+    .replace(/\s+$/, '')
+  return stripped === before ? html : stripped
+}
+
 /**
  * 纯文本里的换行在 HTML 里会折叠成空格。
  * 已经有块级标签的原样返回；纯文本（可能带 <br>）按换行拆成一段一个 <p>——
@@ -362,12 +374,12 @@ function main() {
       const stem = normalizeHtml(images.rewrite(text(r.stem)))
       const analysis = normalizeHtml(images.rewrite(text(r.analysis)))
 
-      // 材料：题目自带的优先，没有就把引用到的材料正文拼起来
-      let material = normalizeHtml(images.rewrite(text(r.material)))
+      // 材料：题目自带的优先，没有就把引用到的材料正文拼起来；callout 会泄露答案，导入前剥掉
+      let material = stripCallouts(normalizeHtml(images.rewrite(text(r.material))))
       const refs = r.material_ref ? parseRefs(r.material_ref) : []
       const matched = refs.flatMap((x) => (x.material ? [x.material] : []))
       if (!material && matched.length) {
-        material = matched.map((m) => normalizeHtml(images.rewrite(m.body))).join('\n')
+        material = matched.map((m) => stripCallouts(normalizeHtml(images.rewrite(m.body)))).join('\n')
         stats.materialFromTable++
       }
       // 分组键 = 全部引用键。资料分析通常是一份材料 5 道题，按它就能整组练习
