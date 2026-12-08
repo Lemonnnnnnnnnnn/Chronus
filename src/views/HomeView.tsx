@@ -274,9 +274,16 @@ export default function HomeView() {
           </section>
         )}
         <section className={styles.section + ' card'} aria-label="最近题组">
-          <h2 className="label">最近题组</h2>
+          <div className={styles.sectionHead}>
+            <h2 className="label">最近题组</h2>
+            {groups?.groups.length ? (
+              <a className={styles.recentAll} href="#/groups">
+                全部题组 →
+              </a>
+            ) : null}
+          </div>
           {groups?.groups.length ? (
-            <ul className={styles.resumeList}>
+            <ul className={styles.groupList}>
               {groups.groups.map((g) => (
                 <li key={g.session.id}>
                   <GroupRow group={g} />
@@ -286,26 +293,23 @@ export default function HomeView() {
           ) : (
             <p className={styles.resumeSub}>{groups ? '还没有做过的题组' : '正在加载…'}</p>
           )}
-          {groups?.groups.length ? (
-            <a className={styles.recentAll} href="#/groups">
-              全部题组 →
-            </a>
-          ) : null}
         </section>
         <section className={styles.section + ' card'} aria-label="最近答题">
-          <h2 className="label">最近答题</h2>
+          <div className={styles.sectionHead}>
+            <h2 className="label">最近答题</h2>
+            {recent?.length ? (
+              <a className={styles.recentAll} href="#/history">
+                全部作答记录 →
+              </a>
+            ) : null}
+          </div>
           {recentError ? <p role="alert">{recentError}</p> : recent?.length ? (
             <ul className={`${styles.recentList} ${listStyles.plainList}`}>
               {recent.map((a) => (
-                <QuestionRow key={a.id} qid={a.qid} attempt={a} stem={stems.get(a.qid)} />
+                <QuestionRow key={a.id} qid={a.qid} attempt={a} stem={stems.get(a.qid)} twoLine />
               ))}
             </ul>
           ) : <p className={styles.resumeSub}>{recent ? '还没有答题记录' : '正在加载…'}</p>}
-          {recent?.length ? (
-            <a className={styles.recentAll} href="#/history">
-              全部作答记录 →
-            </a>
-          ) : null}
         </section>
         </div>
 

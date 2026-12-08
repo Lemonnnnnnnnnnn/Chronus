@@ -26,7 +26,7 @@
 }
 
 .today {
-  padding: 20px 24px 24px;
+  padding: 18px 18px 20px;
 }
 
 .side .todayLine {
@@ -68,24 +68,26 @@
   letter-spacing: 0.12em;
 }
 
-/* 未完成卡：占满左区剩下的高度，列表自己滚 */
+/* 左栏的卡片：自然高度、不被压缩——窗口矮时整列自己滚，内容不许溢出卡外 */
 .side > .section {
   display: flex;
-  flex: 1;
+  flex-shrink: 0;
   flex-direction: column;
-  min-height: 0;
   margin-top: 0;
-  padding: 16px 24px;
+  /* 窄列里左右留白收一档：400px 的栏里文字能多占一截 */
+  padding: 14px 16px;
 }
 
 .side > .section > :global(.label) {
   margin-bottom: 8px;
 }
 
-.side .resumeList {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+/* 卡片标题行：左侧小标题、右侧「全部…」入口，两端对齐 */
+.sectionHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
 }
 
 /* ---------- 出题设置 ---------- */
@@ -412,6 +414,20 @@
   list-style: none;
 }
 
+/* 最近题组的格子列表：格线和题库页的 groupGrid 同一套语言；
+   li 拉成 grid 才能把里面的按钮撑满一行（button 单独拿不会自动占满） */
+.groupList {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.groupList > li {
+  display: grid;
+  min-width: 0;
+}
+
 .resume {
   display: flex;
   justify-content: space-between;
@@ -509,18 +525,8 @@
   color: var(--accent);
 }
 
-/* 最近答题：共用的题目行，在卡片里自己滚；卡片底下一条去完整列表的入口 */
-.recentList {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
+/* 最近答题：共用的题目行（题干放宽到两行，见 QuestionRow 的 twoLine）；入口在标题行右侧 */
 .recentAll {
-  display: block;
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
   color: var(--ink-3);
   font-size: 13px;
   text-decoration: none;
@@ -582,6 +588,9 @@
   flex-direction: column;
   gap: 16px;
   padding: 0 40px 24px 0;
+  /* 列高定死、整列自己滚：窗口矮时各卡片保持自然高度，不再各自挤成小取景窗 */
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* 窄列里的「今天」：数字小一号，累计/连续改成上下两行 */
@@ -617,16 +626,21 @@
   letter-spacing: 0.12em;
 }
 
-/* 左栏小标题下的列表更紧凑 */
-.side .resumeList {
-  max-height: 420px;
-  overflow-y: auto;
-}
-
 /* 底栏的两个出发按钮 */
 .starts {
   display: flex;
   gap: 8px;
+}
+
+/* 中等宽度的窗口：左栏收窄一档、贴边留白收紧，两边的文字都多腾一点地方 */
+@media (max-width: 1440px) {
+  .body {
+    grid-template-columns: 344px minmax(0, 1fr);
+  }
+
+  .side {
+    padding-right: 24px;
+  }
 }
 
 @media (max-width: 1180px) {
@@ -660,5 +674,22 @@
 
   .pair {
     column-gap: 24px;
+  }
+
+  /* 叠放后左栏占满整行：去掉贴边的竖线和右侧留白，出题表单也不再缩进 */
+  .side {
+    padding: 0 0 24px;
+    border-right: 0;
+  }
+
+  .main {
+    padding-left: 0;
+  }
+
+  /* 题组格子铺成网格，不再拖成一条长带；列本身不再滚，格子全铺开 */
+  .side .groupList {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    border-left: 1px solid var(--line-strong);
   }
 }

@@ -31,6 +31,7 @@ export default function QuestionRow({
   selectMode = false,
   selected = false,
   onToggleSelect,
+  twoLine = false,
 }: {
   qid: string
   attempt: AttemptRecord | null
@@ -46,14 +47,14 @@ export default function QuestionRow({
   selectMode?: boolean
   selected?: boolean
   onToggleSelect?: () => void
+  /** 窄列里用：题干放宽到两行再省略（一行省略号在 300px 里什么都看不出来） */
+  twoLine?: boolean
 }) {
   const where = attempt ? area(attempt.module, attempt.category) : ''
   const bits: ReactNode[] = [where, badge, attempt ? formatDuration(attempt.timeMs) : null, attempt ? formatDate(attempt.answeredAt) : null]
   const meta = bits.filter((x): x is ReactNode => x != null && x !== '' && x !== false)
 
-  const row = (
-    <RowBody attempt={attempt} stem={stem} where={where} meta={meta} showResult={showResult} />
-  )
+  const row = <RowBody attempt={attempt} stem={stem} where={where} meta={meta} showResult={showResult} twoLine={twoLine} />
 
   return (
     <li className={`${styles.item}${selectMode && selected ? ` ${styles.itemSel}` : ''}`}>
@@ -93,12 +94,14 @@ function RowBody({
   where,
   meta,
   showResult,
+  twoLine,
 }: {
   attempt: AttemptRecord | null
   stem: string | undefined
   where: string
   meta: ReactNode[]
   showResult: boolean
+  twoLine: boolean
 }) {
   return (
     <>
@@ -108,7 +111,7 @@ function RowBody({
         </span>
       )}
       <span className={styles.main}>
-        <span className={styles.stem}>{stemLine(stem) || where || '题目已不在题库里'}</span>
+        <span className={twoLine ? `${styles.stem} ${styles.stemTwo}` : styles.stem}>{stemLine(stem) || where || '题目已不在题库里'}</span>
         <span className={styles.meta}>
           {meta.map((bit, i) => (
             <span key={i}>

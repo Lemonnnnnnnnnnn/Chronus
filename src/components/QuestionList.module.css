@@ -370,6 +370,15 @@
   white-space: nowrap;
 }
 
+/* 两行变体：首页窄栏里一行省略号看不出来是什么题，放宽到两行 */
+.stemTwo {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
 .meta {
   display: block;
   overflow: hidden;
@@ -591,6 +600,8 @@
 
 .plainList .item {
   border-right: 0;
+  /* 行分隔只留 .row 自己的细线：.item 的粗底线是格子模式用的，单列里会和细线叠成两条 */
+  border-bottom: 0;
 }
 
 .plainList .row {
