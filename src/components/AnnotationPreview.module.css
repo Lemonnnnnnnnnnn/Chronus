@@ -1,0 +1,107 @@
+/*
+ * 划词批注的悬停预览卡片。制图纸风格：纸面、发丝线边框、硬投影、无圆角。
+ * Streamdown 的 utility 类名在本项目没有 Tailwind 可用，排版要自己给：
+ * 规则和 AI 面板的 .markdown 一致，只是间距更紧（卡片里寸土寸金）。
+ */
+.root {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.65;
+  /* 高亮本身是 pointer（点了开编辑器），卡片只是看 */
+  cursor: default;
+}
+
+.body :global(p),
+.body :global(ul),
+.body :global(ol),
+.body :global(blockquote),
+.body :global(pre),
+.body :global(table) {
+  margin: 0 0 8px;
+}
+
+/* 最后一块不留底边距，卡片贴着内容收口 */
+.body > :global(:last-child) {
+  margin-bottom: 0;
+}
+
+.body :global(h1),
+.body :global(h2),
+.body :global(h3) {
+  margin: 10px 0 4px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.body :global(h1) {
+  font-size: 16px;
+}
+
+/* 粗体不是 <strong> 而是 streamdown 自己的 span（靠 Tailwind 类加粗），得自己补 */
+.body :global([data-streamdown="strong"]) {
+  font-weight: 600;
+}
+
+.body :global(ul),
+.body :global(ol) {
+  padding-left: 20px;
+}
+
+.body :global(code) {
+  padding: 1px 4px;
+  background: var(--tint);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.body :global(pre) {
+  overflow-x: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.body :global(pre code) {
+  padding: 0;
+  background: none;
+}
+
+.body :global(blockquote) {
+  padding-left: 10px;
+  border-left: 2px solid var(--blue);
+  color: var(--ink-3);
+}
+
+.body :global(a) {
+  color: var(--blue-ink);
+}
+
+.body :global(table) {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.body :global(th),
+.body :global(td) {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  text-align: left;
+}
+
+/* KaTeX 的独立公式默认上下各留 1em，卡片里太松 */
+.body :global(.katex-display) {
+  margin: 6px 0;
+}

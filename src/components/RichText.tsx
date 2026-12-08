@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { PenLine } from 'lucide-react'
 import { renderHtml } from '../lib/sanitize'
@@ -37,6 +37,26 @@ const HL_CLASS: Record<AnnotationColor, string> = {
 }
 /** 上次用的颜色：划词工具条默认亮着它 */
 let lastColor: AnnotationColor = 'yellow'
+
+// 悬停预览连带 Streamdown + KaTeX（几百 KB），按需加载
+const AnnotationPreview = lazy(() => import('./AnnotationPreview'))
+
+/** 鼠标在高亮上停这么久才弹预览：短了扫过文字时乱弹，长了显得迟钝 */
+const HOVER_SHOW_MS = 180
+/** 从高亮移到卡片上要跨过一道缝，这点宽限里不算离开 */
+const HOVER_HIDE_MS = 120
+
+/** 高亮的悬停状态：当前这条批注的 id 和两个定时器 */
+interface Hover {
+  id: string
+  show: number
+  hide: number
+}
+
+const clearHoverTimers = (h: Hover): void => {
+  window.clearTimeout(h.show)
+  window.clearTimeout(h.hide)
+}
 
 /** 深度优先列出 root 里的全部文本节点（文档顺序） */
 function textNodesUnder(root: Node): Text[] {
@@ -123,6 +143,29 @@ export default function RichText({ html, className, field, annotations, onCreate
   // 「写笔记」创建了批注之后，等它渲染出来就弹开笔记框（按原文匹配刚创建的这条）
   const pendingNote = useRef<string | null>(null)
 
+  // 悬停预览：鼠标停在写了批注的高亮上，只读显示批注文字；点高亮才开编辑器
+  const [preview, setPreview] = useState<{ id: string; left: number; below: number; above: number } | null>(null)
+  const hover = useRef<Hover>({ id: '', show: 0, hide: 0 })
+  const dismissPreview = useCallback(() => {
+    clearHoverTimers(hover.current)
+    hover.current.id = ''
+    setPreview(null)
+  }, [])
+  /** 延一点再收：鼠标可能正从高亮移到卡片上 */
+  const scheduleHide = useCallback(() => {
+    window.clearTimeout(hover.current.show)
+    hover.current.hide = window.setTimeout(() => {
+      hover.current.id = ''
+      setPreview(null)
+    }, HOVER_HIDE_MS)
+  }, [])
+  // 滚动后高亮走了，卡片留在原地会张冠李戴，直接收掉
+  useEffect(() => {
+    if (!preview) return
+    window.addEventListener('scroll', dismissPreview, true)
+    return () => window.removeEventListener('scroll', dismissPreview, true)
+  }, [preview, dismissPreview])
+
   const hasAnnotations = !!annotations
 
   // ---------- 高亮渲染：批注或内容变化时，拆掉旧标记按锚点重标 ----------
@@ -130,6 +173,8 @@ export default function RichText({ html, className, field, annotations, onCreate
   annotationsRef.current = annotations
   const annoKey = annotations?.map((a) => `${a.id}:${a.color}:${a.note}`).join('|') ?? ''
   useEffect(() => {
+    // 标记要全部重建，悬停中的那个会消失：先把预览收掉
+    dismissPreview()
     const root = ref.current
     const list = annotationsRef.current
     if (!root || !list) return
@@ -146,7 +191,7 @@ export default function RichText({ html, className, field, annotations, onCreate
         setActive({ id: created.id, x: rect.left, y: rect.bottom })
       }
     }
-  }, [annoKey, clean])
+  }, [annoKey, clean, dismissPreview])
 
   /** 高亮并写批注：用当前颜色创建，笔记框随后自动弹开 */
   const noteWith = (color: AnnotationColor): void => {
@@ -176,6 +221,7 @@ export default function RichText({ html, className, field, annotations, onCreate
   }
 
   const onClick = (e: MouseEvent) => {
+    dismissPreview()
     if (Date.now() - lastCreateAt.current < 300) return
     const mark = (e.target as HTMLElement).closest('mark[data-annotation]')
     if (mark && onUpdate) {
@@ -240,6 +286,40 @@ export default function RichText({ html, className, field, annotations, onCreate
   }
 
   const activeAnnotation = active ? annotations?.find((a) => a.id === active.id) : null
+  const previewAnnotation = preview ? annotations?.find((a) => a.id === preview.id) : null
+
+  const onMouseOver = (e: MouseEvent<HTMLDivElement>) => {
+    // 拖选区（按着鼠标）、正在选颜色、正在编辑批注时不弹
+    if (e.buttons !== 0 || draft || active) return
+    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation]')
+    const id = mark?.dataset.annotation
+    if (!mark || !id) return
+    // 没写批注的高亮没什么可看
+    if (!annotations?.some((a) => a.id === id && a.note.trim())) return
+    const rect = mark.getBoundingClientRect()
+    // 同一条批注（几段之间移、从卡片回来）：不重新计时，只跟着当前这段挪位置
+    if (hover.current.id === id) {
+      window.clearTimeout(hover.current.hide)
+      setPreview((p) => (p?.id === id ? { ...p, left: rect.left, below: rect.bottom, above: rect.top } : p))
+      return
+    }
+    clearHoverTimers(hover.current)
+    hover.current.id = id
+    // 换了另一条：旧的先收，新的停够时间再弹
+    setPreview(null)
+    // 渲染器按需加载，趁停留这点时间先拉下来
+    void import('./AnnotationPreview')
+    hover.current.show = window.setTimeout(() => {
+      setPreview({ id, left: rect.left, below: rect.bottom, above: rect.top })
+    }, HOVER_SHOW_MS)
+  }
+
+  const onMouseOut = (e: MouseEvent<HTMLDivElement>) => {
+    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation]')
+    if (!mark) return
+    if (e.relatedTarget instanceof Node && mark.contains(e.relatedTarget)) return
+    scheduleHide()
+  }
 
   return (
     <>
@@ -248,6 +328,8 @@ export default function RichText({ html, className, field, annotations, onCreate
         className={[styles.rich, className].filter(Boolean).join(' ')}
         onClick={onClick}
         onMouseUp={onMouseUp}
+        onMouseOver={onMouseOver}
+        onMouseOut={onMouseOut}
         dangerouslySetInnerHTML={{ __html: clean }}
       />
       {draft &&
@@ -296,6 +378,21 @@ export default function RichText({ html, className, field, annotations, onCreate
             onRemove={onRemove}
             onClose={() => setActive(null)}
           />,
+          document.body,
+        )}
+      {preview &&
+        previewAnnotation &&
+        createPortal(
+          <Suspense fallback={null}>
+            <AnnotationPreview
+              note={toMarkdown(previewAnnotation.note)}
+              left={preview.left}
+              below={preview.below}
+              above={preview.above}
+              onKeep={() => clearHoverTimers(hover.current)}
+              onLeave={scheduleHide}
+            />
+          </Suspense>,
           document.body,
         )}
       {zoom &&
