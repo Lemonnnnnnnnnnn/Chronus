@@ -21,6 +21,21 @@
   border-left: 1px solid var(--line-strong);
 }
 
+/* ---------- 左栏筛选：模块、大类两排多选格子 ---------- */
+.filters {
+  display: grid;
+  gap: 10px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.filtersLabel {
+  display: block;
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
 /* ---------- 左栏：题组卡片 ---------- */
 .head {
   display: flex;

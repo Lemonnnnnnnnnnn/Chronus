@@ -38,8 +38,8 @@ export type Route =
   | { name: 'history'; list?: boolean; modules?: string[]; categories?: string[] }
   /** 整套练习：选一套真题整卷按卷面顺序练 */
   | { name: 'papers' }
-  /** 题组记录：已结束的练习会话列表 */
-  | { name: 'groups' }
+  /** 题组记录：#/groups 是列表，#/groups/<会话 id> 选中了某一组（右栏看它的明细） */
+  | { name: 'groups'; picked?: string }
   | { name: 'settings' }
   | { name: 'not-found' }
 
@@ -66,7 +66,7 @@ export function parseRoute(path: string): Route {
   if (head === 'starred') return bookRoute('starred', seg, qs)
   if (head === 'history') return bookRoute('history', seg, qs)
   if (head === 'papers' && seg.length === 1) return { name: 'papers' }
-  if (head === 'groups' && seg.length === 1) return { name: 'groups' }
+  if (head === 'groups' && (seg.length === 1 || seg.length === 2)) return { name: 'groups', picked: second }
   if (head === 'settings' && seg.length === 1) return { name: 'settings' }
   return { name: 'not-found' }
 }

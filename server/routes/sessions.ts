@@ -45,14 +45,21 @@ export function registerSessions(api: Hono, deps: ApiDeps): void {
   const SessionListQuery = z.object({
     limit: z.coerce.number().int().min(1).max(50).catch(10),
     offset: z.coerce.number().int().min(0).catch(0),
+    modules: z.array(z.string()).optional(),
+    categories: z.array(z.string()).optional(),
   })
 
   api.get('/sessions/active', (c) => c.json({ sessions: listActiveSessions(deps.db) }))
 
-  /** 已结束的练习（题组）：首页的「最近题组」和历史页的「按题组」都用它 */
+  /** 已结束的练习（题组）：首页的「最近题组」和历史页的「按题组」都用它；模块、大类可收窄列表 */
   api.get('/sessions/done', (c) => {
-    const q = SessionListQuery.parse({ limit: c.req.query('limit') ?? undefined, offset: c.req.query('offset') ?? undefined })
-    return c.json(listDoneSessions(deps.db, q.limit, q.offset))
+    const q = SessionListQuery.parse({
+      limit: c.req.query('limit') ?? undefined,
+      offset: c.req.query('offset') ?? undefined,
+      modules: c.req.queries('modules'),
+      categories: c.req.queries('categories'),
+    })
+    return c.json(listDoneSessions(deps.db, q.limit, q.offset, { modules: q.modules, categories: q.categories }))
   })
 
   api.post('/sessions', async (c) => {

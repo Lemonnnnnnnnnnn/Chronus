@@ -55,6 +55,7 @@ npm run smoke -- --prod      # 打包形态冒烟测试
 ## 硬性红线与坑
 
 - **题库内容不入库**：来源条款限制，仓库里永远不放任何题目、解析、题图。也不要把题目内容写进测试或文档。
+- **自动化验证不碰真实数据**：`data/app.db` 是真实练习数据，练习池调度、统计都靠它，且作答会随同步扩散到其它设备；垃圾会话/作答手工清理很痛苦。要验证接口或界面，先起隔离实例再打：`CHRONUS_DATA_DIR=$(mktemp -d) CHRONUS_PORT=8788 npx tsx server/standalone.ts`（启动日志里的 `(data: …)` 可确认挂的目录）；连着真实 `data/` 的 8787/5173 只许 GET，不许 POST/PUT/DELETE。
 - 题库图片请求带不了请求头，令牌放 `?t=` 查询参数（见 `src/lib/api.ts` 的 `imgUrl`）。
 - Vite 开发服务器 ignore 了 `data/`（几万个图片文件，不能监听）；开发模式放宽 CSP（`vite.config.ts` 内联脚本），严格 CSP 只在构建产物里。
 - Electron 开着 `contextIsolation` + `sandbox`，preload 编译成 `.cjs`；渲染进程没有 Node 能力。

@@ -118,3 +118,41 @@ test('已结束的题组：新的在前，带每组的模块清单和总数，�
   assert.deepEqual(last.groups[0].modules, ['判断推理'])
   db.close()
 })
+
+test('已结束的题组按模块、大类筛选：题面清单或作答记录任一命中就算，两组之间是且', () => {
+  const { db, session, question, attempt } = fixture()
+  // 纯判断推理的组
+  session.run('judge', 'done', 1, 2)
+  question.run('judge', 'q1', 0)
+  attempt.run('a-j', 'judge', 'q1', 0, 1, 1)
+  // 混合组：题面里还有资料分析（未答的题也算，题面清单命中）
+  session.run('mixed', 'done', 2, 3)
+  question.run('mixed', 'q2', 0)
+  question.run('mixed', 'q3', 1)
+  db.prepare("UPDATE session_questions SET module = '资料分析', category = '增长率' WHERE session_id = 'mixed' AND qid = 'q3'").run()
+  attempt.run('a-m', 'mixed', 'q2', 0, 2, 2)
+  // 别的设备的组：没有题目清单，只有作答记录里有资料分析
+  session.run('remote', 'done', 3, 4)
+  attempt.run('a-r', 'remote', 'q9', 0, 3, 3)
+  db.prepare("UPDATE attempts SET module = '资料分析', category = '增长率' WHERE id = 'a-r'").run()
+  // 完全不沾边的组
+  session.run('other', 'done', 4, 5)
+  question.run('other', 'q4', 0)
+  attempt.run('a-o', 'other', 'q4', 0, 4, 4)
+  db.prepare("UPDATE session_questions SET module = '政治', category = '时政' WHERE session_id = 'other' AND qid = 'q4'").run()
+  db.prepare("UPDATE attempts SET module = '政治', category = '时政' WHERE id = 'a-o'").run()
+
+  // 模块筛选：三种命中姿势各验一遍
+  assert.deepEqual(listDoneSessions(db, 10, 0, { modules: ['判断推理'] }).groups.map((g) => g.session.id), ['mixed', 'judge'])
+  assert.deepEqual(listDoneSessions(db, 10, 0, { modules: ['资料分析'] }).groups.map((g) => g.session.id), ['remote', 'mixed'])
+  assert.deepEqual(listDoneSessions(db, 10, 0, { modules: ['政治'] }).groups.map((g) => g.session.id), ['other'])
+  // 大类筛选
+  assert.deepEqual(listDoneSessions(db, 10, 0, { categories: ['增长率'] }).groups.map((g) => g.session.id), ['remote', 'mixed'])
+  // 模块且大类：同时命中两组才留
+  assert.deepEqual(listDoneSessions(db, 10, 0, { modules: ['判断推理'], categories: ['增长率'] }).groups.map((g) => g.session.id), ['mixed'])
+  // 筛不到任何组：total 是 0
+  assert.deepEqual(listDoneSessions(db, 10, 0, { modules: ['言语理解'] }), { groups: [], total: 0 })
+  // 不筛还是全部
+  assert.equal(listDoneSessions(db, 10, 0).total, 4)
+  db.close()
+})

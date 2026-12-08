@@ -79,16 +79,34 @@ export function listActiveSessions(db: DatabaseSync): Session[] {
   ).map((r) => toSession(db, r))
 }
 
-/** 已结束的练习会话（题组），新的在前；带着每组涉及的模块清单给列表展示，另有总数好翻页 */
-export function listDoneSessions(db: DatabaseSync, limit: number, offset: number): SessionPage {
-  const where = `
-    WHERE s.deleted = 0 AND s.status IN ('done', 'abandoned') AND s.ephemeral = 0
-      AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.id AND a.deleted = 0)
-  `
-  const total = row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM sessions s ${where}`)?.n ?? 0
+/** 已结束的练习会话（题组），新的在前；带着每组涉及的模块清单给列表展示，另有总数好翻页。
+ *  scope 里的模块、大类用来收窄列表：题面清单或作答记录里有匹配的题就算这一组 */
+export function listDoneSessions(db: DatabaseSync, limit: number, offset: number, scope?: { modules?: string[]; categories?: string[] }): SessionPage {
+  const where: string[] = [
+    `s.deleted = 0 AND s.status IN ('done', 'abandoned') AND s.ephemeral = 0
+      AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.id AND a.deleted = 0)`,
+  ]
+  const args: string[] = []
+  // 每组筛选各自内部是「或」，两组之间是「且」，和作答记录页的口径一致。
+  // 同步来的会话没有题目清单，所以题面清单、作答记录两边任一命中就算
+  for (const [column, values] of [
+    ['module', scope?.modules],
+    ['category', scope?.categories],
+  ] as const) {
+    if (!values?.length) continue
+    const marks = values.map(() => '?').join(',')
+    where.push(
+      `(EXISTS (SELECT 1 FROM session_questions q WHERE q.session_id = s.id AND q.${column} IN (${marks}))
+        OR EXISTS (SELECT 1 FROM attempts a2 WHERE a2.session_id = s.id AND a2.deleted = 0 AND a2.${column} IN (${marks})))`,
+    )
+    args.push(...values, ...values)
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`
+  const total = row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM sessions s ${whereSql}`, ...args)?.n ?? 0
   const sessions = rows<SessionRow>(
     db,
-    `SELECT s.* FROM sessions s ${where} ORDER BY COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT ? OFFSET ?`,
+    `SELECT s.* FROM sessions s ${whereSql} ORDER BY COALESCE(s.ended_at, s.started_at) DESC, s.id DESC LIMIT ? OFFSET ?`,
+    ...args,
     limit,
     offset,
   ).map((s) => toSession(db, s))
