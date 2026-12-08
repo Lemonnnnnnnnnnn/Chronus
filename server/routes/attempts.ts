@@ -105,9 +105,9 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const body = parsed.data
     const db = deps.db
 
-    const session = row<{ id: string; subject: string; total: number; status: string }>(
+    const session = row<{ id: string; subject: string; total: number; status: string; ephemeral: number }>(
       db,
-      'SELECT id, subject, total, status FROM sessions WHERE id = ? AND deleted = 0',
+      'SELECT id, subject, total, status, ephemeral FROM sessions WHERE id = ? AND deleted = 0',
       body.sessionId,
     )
     if (!session) return c.json({ error: 'session_not_found' }, 404)
@@ -141,12 +141,13 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const result: AttemptResult = timedOut ? 'timeout' : chosen === reveal.answer ? 'correct' : 'wrong'
     const effectiveChosen = timedOut ? null : chosen
 
-    // 本模块的历史平均用时（不含这一次；不足 3 条不给，免得「平均」没有意义）
+    // 本模块的历史平均用时（不含这一次；不足 3 条不给，免得「平均」没有意义）。
+    // 临时重练的作答不进来：那是补练，不是正式的解题速度。
     const avg = q.module
       ? row<{ ms: number | null; n: number }>(
           db,
           `SELECT AVG(time_ms) AS ms, COUNT(*) AS n FROM attempts
-            WHERE module = ? AND deleted = 0 AND timed_out = 0 AND time_ms > 0`,
+            WHERE module = ? AND deleted = 0 AND ephemeral = 0 AND timed_out = 0 AND time_ms > 0`,
           q.module,
         )
       : null
@@ -155,8 +156,8 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const now = Date.now()
     db.prepare(
       `INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, kind, qtype, chosen, answer,
-                             result, time_ms, timed_out, answered_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'choice', ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             result, time_ms, timed_out, answered_at, updated_at, ephemeral)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'choice', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       newId(),
       body.sessionId,
@@ -173,6 +174,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       timedOut ? 1 : 0,
       now,
       now,
+      session.ephemeral,
     )
 
     // 这组的题全部答完：会话结束

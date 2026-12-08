@@ -119,6 +119,45 @@ export function registerSessions(api: Hono, deps: ApiDeps): void {
     return c.json(mustDetail(deps.db, id), 201)
   })
 
+  /** 临时重练一道题：单题会话、重新计时；作答带 ephemeral 标记，不进任何记录和调度 */
+  const Drill = z.object({
+    qid: z.string().min(1),
+    // 每题限时秒数；不传或 null = 不限时
+    seconds: z.number().int().min(10).max(24 * 3600).nullish(),
+  })
+
+  api.post('/sessions/drill', async (c) => {
+    const parsed = Drill.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)
+    const { qid, seconds } = parsed.data
+    const bank = deps.banks.xingce
+    if (!bank.ready) return c.json({ error: 'bank_not_ready', subject: 'xingce' }, 503)
+    // 从题库抄一份模块、题型；题库里没有的题（申论、已下架）不能重练
+    const m = bank.get<MetaRow>('SELECT qid, module, category, qtype, has_image FROM questions WHERE qid = ?', qid)
+    if (!m) return c.json({ error: 'question_missing' }, 404)
+
+    const id = newId()
+    const now = Date.now()
+    const db = deps.db
+    db.exec('BEGIN')
+    try {
+      db.prepare(
+        `INSERT INTO sessions (id, subject, mode, scope_json, total, limit_kind, limit_seconds, status, started_at, updated_at, ephemeral)
+         VALUES (?, 'xingce', 'targeted', '{}', 1, ?, ?, 'active', ?, ?, 1)`,
+      ).run(id, seconds ? 'per_question' : 'none', seconds ?? null, now, now)
+      db.prepare(
+        `INSERT INTO session_questions (id, session_id, qid, seq, module, category, qtype, has_image, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+      ).run(`${id}:${qid}`, id, qid, m.module, m.category, m.qtype, m.has_image, now)
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+    deps.sync.notify()
+    return c.json(mustDetail(deps.db, id), 201)
+  })
+
   // 要放在 /sessions/:id 前面注册
   api.get('/sessions/:id', (c) => {
     const detail = sessionDetail(deps.db, c.req.param('id'))

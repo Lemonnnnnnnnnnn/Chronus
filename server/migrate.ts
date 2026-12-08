@@ -249,6 +249,16 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE favorites ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    id: 10,
+    name: 'ephemeral-drill',
+    // 临时重练：小结页可以对答坏/超时的题重新计时练一次。会话和作答都标 ephemeral，
+    // 不进作答记录、不进练习池和错题本、不进统计。列带默认值，旧设备同步时忽略未知列。
+    sql: `
+      ALTER TABLE sessions ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE attempts ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ]
 
 export function migrate(db: DatabaseSync): void {

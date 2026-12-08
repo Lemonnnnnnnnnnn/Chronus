@@ -28,7 +28,7 @@ interface MarkRow {
 const lastWrongAt = (db: DatabaseSync, qid: string): number =>
   row<{ at: number | null }>(
     db,
-    "SELECT MAX(COALESCE(answered_at, updated_at)) AS at FROM attempts WHERE qid = ? AND deleted = 0 AND result = 'wrong'",
+    "SELECT MAX(COALESCE(answered_at, updated_at)) AS at FROM attempts WHERE qid = ? AND deleted = 0 AND ephemeral = 0 AND result = 'wrong'",
     qid,
   )?.at ?? 0
 
@@ -44,7 +44,7 @@ export function questionStatus(db: DatabaseSync): QuestionStatus {
     db,
     `SELECT qid, MAX(result = 'wrong') AS wrong,
             MAX(CASE WHEN result = 'wrong' THEN COALESCE(answered_at, updated_at) ELSE 0 END) AS wrong_at
-       FROM attempts WHERE deleted = 0 GROUP BY qid`,
+       FROM attempts WHERE deleted = 0 AND ephemeral = 0 GROUP BY qid`,
   )) {
     seen.add(r.qid)
     if (r.wrong) {
@@ -159,7 +159,7 @@ const AGGREGATE = `
   WITH ranked AS (
     SELECT id, qid, result, time_ms, timed_out, COALESCE(answered_at, updated_at) AS at,
            ROW_NUMBER() OVER (PARTITION BY qid ORDER BY COALESCE(answered_at, updated_at) DESC, id DESC) AS rank
-    FROM attempts WHERE deleted = 0
+    FROM attempts WHERE deleted = 0 AND ephemeral = 0
   )
   SELECT qid, COUNT(*) AS attempts, SUM(result = 'correct') AS correct, SUM(result = 'wrong') AS wrongs,
          MAX(CASE WHEN result = 'wrong' THEN at ELSE 0 END) AS wrong_at,

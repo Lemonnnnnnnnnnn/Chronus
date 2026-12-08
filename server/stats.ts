@@ -21,7 +21,7 @@ const MIN_SERIES_DAYS = 7
 const UNKNOWN = '未分类'
 
 // 算进统计的作答：没删除、有作答时间、属于这个科目
-const LIVE = 'deleted = 0 AND answered_at IS NOT NULL AND subject = ?'
+const LIVE = 'deleted = 0 AND ephemeral = 0 AND answered_at IS NOT NULL AND subject = ?'
 
 /** 本地日期 YYYY-MM-DD */
 export function dayKey(ts: number): string {
@@ -191,7 +191,7 @@ export function computeStats(
   const seen = new Map<string, number>()
   for (const r of rows<{ module: string | null; n: number }>(
     db,
-    'SELECT module, COUNT(DISTINCT qid) AS n FROM attempts WHERE deleted = 0 AND subject = ? GROUP BY module',
+    'SELECT module, COUNT(DISTINCT qid) AS n FROM attempts WHERE deleted = 0 AND ephemeral = 0 AND subject = ? GROUP BY module',
     opts.subject,
   )) {
     seen.set(r.module ?? UNKNOWN, r.n)

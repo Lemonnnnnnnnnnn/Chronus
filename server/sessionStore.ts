@@ -15,6 +15,7 @@ export interface SessionRow {
   status: string
   started_at: number
   ended_at: number | null
+  ephemeral: number
 }
 
 export interface QuestionInSession {
@@ -59,6 +60,7 @@ export function toSession(db: DatabaseSync, r: SessionRow): Session {
     endedAt: r.ended_at,
     answered: p?.answered ?? 0,
     correct: p?.correct ?? 0,
+    ephemeral: !!r.ephemeral,
   }
 }
 
@@ -71,7 +73,7 @@ export function listActiveSessions(db: DatabaseSync): Session[] {
   return rows<SessionRow>(
     db,
     `SELECT s.* FROM sessions s
-       WHERE s.status = 'active' AND s.deleted = 0
+       WHERE s.status = 'active' AND s.deleted = 0 AND s.ephemeral = 0
          AND EXISTS (SELECT 1 FROM session_questions q WHERE q.session_id = s.id)
        ORDER BY s.started_at DESC`,
   ).map((r) => toSession(db, r))
@@ -80,7 +82,7 @@ export function listActiveSessions(db: DatabaseSync): Session[] {
 /** 已结束的练习会话（题组），新的在前；带着每组涉及的模块清单给列表展示，另有总数好翻页 */
 export function listDoneSessions(db: DatabaseSync, limit: number, offset: number): SessionPage {
   const where = `
-    WHERE s.deleted = 0 AND s.status IN ('done', 'abandoned')
+    WHERE s.deleted = 0 AND s.status IN ('done', 'abandoned') AND s.ephemeral = 0
       AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.id AND a.deleted = 0)
   `
   const total = row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM sessions s ${where}`)?.n ?? 0

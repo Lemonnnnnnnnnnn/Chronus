@@ -605,7 +605,7 @@
   margin-top: 28px;
 }
 
-/* 逐题回看：每行一题，点进去看当时的作答和解析 */
+/* 逐题回看：每行一题，点进去看当时的作答和解析；行尾可带「重练」入口 */
 .review {
   margin-top: 48px;
 }
@@ -617,12 +617,18 @@
   list-style: none;
 }
 
+.reviewList li {
+  display: flex;
+  align-items: stretch;
+}
+
 .reviewRow {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr) 56px 96px;
   gap: 12px;
   align-items: baseline;
-  width: calc(100% + 14px);
+  flex: 1;
+  min-width: 0;
   margin-left: -14px;
   padding: 11px 0 11px 14px;
   border: 0;
@@ -669,6 +675,51 @@
 .reviewTime {
   color: var(--ink-3);
   text-align: right;
+}
+
+/* 行尾的重练入口：小结逐题行用 */
+.reviewDrill {
+  flex: none;
+  align-self: center;
+  margin-left: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-strong);
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.reviewDrill:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 题目栏右上角的重练：和收藏、停练同一排同一套，唯一区别是图标——它是动作不是状态 */
+.drillMark {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.drillMark:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+/* 题目栏窄的时候（回看时题目区只占三分之一）只留图标 */
+@container (max-width: 460px) {
+  .drillMark span {
+    display: none;
+  }
 }
 
 .pauseBtn {

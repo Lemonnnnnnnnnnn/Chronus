@@ -1,12 +1,13 @@
 import { Group, Panel, Separator, type Layout } from 'react-resizable-panels'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Pause, Play } from 'lucide-react'
+import { Pause, Play, RotateCcw } from 'lucide-react'
 import type {
   AttemptNeighbors,
   AttemptOutcome,
   CreateSessionBody,
   QuestionPublic,
   QuestionResult,
+  Session,
   SessionDetail,
 } from '../../shared/types'
 import Sheet from '../components/Sheet'
@@ -169,6 +170,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   // 已结束的会话里回看时，下一题/回看沿着来源列表走
   // 从列表页进来就沿列表导航，会话没结束也一样——列表里点进来的意图是浏览记录，不是回去改答案
   const libNav = !!libFrom
+  // 临时重练：?back= 带着来源小结的会话 id，答完或退出都回那张小结；练习本身不进任何记录
+  const drillBack = useMemo(() => new URLSearchParams(ctx ?? '').get('back'), [ctx])
   // 这条记录在可见列表里的邻居和序号（列表页登记的）
   const navEntry = libNav && meta ? getNavNeighbors(`${id}:${meta.seq + 1}`) : undefined
   const [neighbors, setNeighbors] = useState<AttemptNeighbors | null>(null)
@@ -566,8 +569,13 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   }
 
   // 左上角的出口：作答中是「结束」（要点两下确认），回看时是直接返回。
-  // 从列表页进来回看时，出口回到那个列表
+  // 从列表页进来回看时，出口回到那个列表；临时重练里回来源小结
   const exit = async () => {
+    if (drillBack) {
+      // back 可以是列表路径（?开头）或来源会话 id
+      navigate(drillBack.startsWith('/') ? drillBack : `/practice/${drillBack}`)
+      return
+    }
     if (libNav) {
       navigate(`/${libFrom}/list?${libParams.toString()}`)
       return
@@ -581,6 +589,22 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       return
     }
     await finish()
+  }
+
+  /** 每题限时秒数；不是每题限时的会话，重练就不限时 */
+  const drillSeconds = (limit: Session['limit']): number | null =>
+    limit.kind === 'per_question' && limit.seconds ? limit.seconds : null
+
+  /** 临时重练：单题重新计时，不进作答记录。答完或退出都回 back 目标（列表路径或来源小结） */
+  const startDrill = async (qid: string, seconds: number | null) => {
+    setError(null)
+    try {
+      const d = await api.post<SessionDetail>('/api/sessions/drill', { qid, seconds })
+      const back = libNav && libFrom ? `/${libFrom}/list?${libParams.toString()}` : drillBack ?? id
+      navigate(`/practice/${d.session.id}?back=${encodeURIComponent(back)}`)
+    } catch (err) {
+      setError(describeError(err))
+    }
   }
 
   // 「确认结束」三秒后自动取消
@@ -742,6 +766,11 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           const d = await api.post<SessionDetail>('/api/sessions', body)
           navigate(`/practice/${d.session.id}`)
         }}
+        onDrill={(qid) => startDrill(qid, drillSeconds(detail.session.limit))}
+        drillOf={drillBack}
+        onBack={() => {
+          if (drillBack) navigate(drillBack.startsWith('/') ? drillBack : `/practice/${drillBack}`)
+        }}
       />
     )
   }
@@ -820,6 +849,18 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
             {[question.region, question.year].filter(Boolean).join(' · ')}
           </span>
           <span className={styles.metaRight}>
+            {/* 临时重练：和收藏、停练并排的安静开关，只有回看态有；重练里不嵌套 */}
+            {closed && !drillBack && detail && (
+              <button
+                type="button"
+                className={styles.drillMark}
+                title="临时重练：重新计时做一遍，不进作答记录"
+                onClick={() => void startDrill(question.qid, drillSeconds(detail.session.limit))}
+              >
+                <RotateCcw size={13} strokeWidth={1.75} aria-hidden />
+                <span>重练</span>
+              </button>
+            )}
             <BookMarkButtons
               mark={book.mark}
               onToggle={book.toggle}
@@ -916,7 +957,19 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     <Sheet width={split ? 1200 : undefined}>
       <header className={styles.bar}>
         <button type="button" className={styles.exit} disabled={finishing || phase === 'submitting'} onClick={() => void exit()}>
-          {libNav ? '返回列表' : reviewing ? (closed ? '返回小结' : '返回作答') : confirmExit ? '再点一次确认结束' : '结束'}
+          {libNav
+            ? '返回列表'
+            : drillBack
+              ? drillBack.startsWith('/')
+                ? '返回列表'
+                : '返回小结'
+              : reviewing
+                ? closed
+                  ? '返回小结'
+                  : '返回作答'
+                : confirmExit
+                  ? '再点一次确认结束'
+                  : '结束'}
         </button>
         <span className={styles.sep} />
         <span className={styles.crumb}>
@@ -1100,20 +1153,29 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   )
 }
 
-/** 一组题做完（或中途结束）后的小结 */
+/** 一组题做完（或中途结束）后的小结；临时重练的单题会话也用它（重练形态） */
 function SessionSummary({
   detail,
   onHome,
   onAgain,
   onReview,
+  onDrill,
+  drillOf,
+  onBack,
 }: {
   detail: SessionDetail
   onHome: () => void
   onAgain: (body: CreateSessionBody) => Promise<void>
   /** 回到某一题（从 0 数） */
   onReview: (index: number) => void
+  /** 行尾「重练」：临时重新计时做一遍这道题，不进作答记录 */
+  onDrill: (qid: string) => Promise<void>
+  /** 来源练习的会话 id：非空表示这是临时重练的小结，整个页面切到重练形态 */
+  drillOf?: string | null
+  onBack?: () => void
 }) {
   const [againError, setAgainError] = useState<string | null>(null)
+  const drill = !!drillOf
   const attempts = Object.values(detail.attempts)
   const total = attempts.length
   const correct = attempts.filter((a) => a.result === 'correct').length
@@ -1131,7 +1193,7 @@ function SessionSummary({
   return (
     <Sheet>
       <main className={styles.summary + ' card'}>
-        <p className="label">{detail.session.status === 'done' ? '本组完成' : '本组提前结束'}</p>
+        <p className="label">{drill ? '重练完成' : detail.session.status === 'done' ? '本组完成' : '本组提前结束'}</p>
         <h1 className={styles.summaryTitle}>
           答对{' '}
           <span className="num">
@@ -1141,6 +1203,7 @@ function SessionSummary({
         <p className={styles.summarySub}>
           正确率 {total ? Math.round((correct / total) * 100) : 0}% · 共 {detail.questions.length} 题 · 用时 {formatDuration(timeMs)}
           {total ? ` · 平均每题 ${formatDuration(timeMs / total)}` : ''}
+          {drill ? ' · 临时重练，不计入作答记录' : ''}
         </p>
 
         {againError && (
@@ -1149,24 +1212,41 @@ function SessionSummary({
           </p>
         )}
         <div className={styles.summaryActions}>
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            onClick={() =>
-              onAgain({
-                subject: detail.session.subject,
-                mode: detail.session.mode,
-                scope: detail.session.scope,
-                count: detail.session.total,
-                limit: detail.session.limit,
-              }).catch((err: unknown) => setAgainError(describeError(err)))
-            }
-          >
-            再来一组
-          </button>
-          <button type="button" className={styles.btn} onClick={onHome}>
-            回到首页
-          </button>
+          {drill ? (
+            <>
+              <button type="button" className={styles.btnPrimary} onClick={onBack}>
+                {drillOf?.startsWith('/') ? '回到列表' : '回到小结'}
+              </button>
+              <button
+                type="button"
+                className={styles.btn}
+                onClick={() => onDrill(detail.questions[0].qid).catch((err: unknown) => setAgainError(describeError(err)))}
+              >
+                再练一次
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                onClick={() =>
+                  onAgain({
+                    subject: detail.session.subject,
+                    mode: detail.session.mode,
+                    scope: detail.session.scope,
+                    count: detail.session.total,
+                    limit: detail.session.limit,
+                  }).catch((err: unknown) => setAgainError(describeError(err)))
+                }
+              >
+                再来一组
+              </button>
+              <button type="button" className={styles.btn} onClick={onHome}>
+                回到首页
+              </button>
+            </>
+          )}
         </div>
 
         {byModule.size > 0 && (
@@ -1200,6 +1280,8 @@ function SessionSummary({
             {detail.questions.map((q, i) => {
               const a = detail.attempts[q.qid]
               const state = !a || a.result === 'timeout' ? styles.reviewNone : a.result === 'correct' ? styles.reviewOk : styles.reviewBad
+              // 每行都可临时重练：重新计时做一遍，不进作答记录（重练小结里不重复给入口）
+              const canDrill = !drill
               return (
                 <li key={q.qid}>
                   <button type="button" className={styles.reviewRow} onClick={() => onReview(i)}>
@@ -1212,6 +1294,16 @@ function SessionSummary({
                     </span>
                     <span className={`${styles.reviewTime} num`}>{a ? formatDuration(a.timeMs) : '—'}</span>
                   </button>
+                  {canDrill && (
+                    <button
+                      type="button"
+                      className={styles.reviewDrill}
+                      title="临时重练：重新计时做一遍，不进作答记录"
+                      onClick={() => onDrill(q.qid).catch((err: unknown) => setAgainError(describeError(err)))}
+                    >
+                      重练
+                    </button>
+                  )}
                 </li>
               )
             })}

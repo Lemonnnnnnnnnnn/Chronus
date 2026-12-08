@@ -88,7 +88,8 @@ export function deleteAttempts(db: DatabaseSync, ids: string[]): number {
 }
 
 function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[] } {
-  const where: string[] = ['a.deleted = 0', 's.deleted = 0']
+  // 临时重练的作答不进作答记录页， neighbors 沿列表走也就不会碰列它
+  const where: string[] = ['a.deleted = 0', 's.deleted = 0', 'a.ephemeral = 0']
   const args: (string | number)[] = []
   const inList = (column: string, values: (string | number)[] | undefined): void => {
     if (!values?.length) return

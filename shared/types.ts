@@ -116,6 +116,8 @@ export interface Session {
   endedAt: number | null
   answered: number
   correct: number
+  /** 临时重练的单题会话：不进作答记录、题组列表和练习池调度 */
+  ephemeral: boolean
 }
 
 /** 已结束的练习会话（题组），列表展示用：带上这组涉及的模块（按卷面顺序去重） */
