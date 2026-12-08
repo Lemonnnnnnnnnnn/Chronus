@@ -61,17 +61,48 @@ function resolved(theme: Theme): 'light' | 'dark' {
   return theme === 'system' ? (mql().matches ? 'dark' : 'light') : theme
 }
 
-/** 把主题写到 <html data-theme>，并让 Electron 窗口底色跟着变（拖动缩放时不闪白）。 */
+/** 把明暗写到 <html data-theme>，并让 Electron 窗口底色跟着变（拖动缩放时不闪白）。 */
+function applyTheme(mode: 'light' | 'dark'): void {
+  document.documentElement.dataset.theme = mode
+  window.Chronus?.setBackground(getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())
+}
+
 export function useTheme(theme: Theme): void {
   useEffect(() => {
-    const apply = () => {
-      const mode = resolved(theme)
-      document.documentElement.dataset.theme = mode
-      window.Chronus?.setBackground(getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())
-    }
+    const apply = () => applyTheme(resolved(theme))
     apply()
     const mq = mql()
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
   }, [theme])
+}
+
+let inFlight: ViewTransition | undefined
+
+/**
+ * 用户主动切换主题：用 View Transition 做「百叶窗」过渡（样式见 styles/theme-transition.css），
+ * 切换期间 <html> 带 data-vt="blinds"。系统要求减少动效、或浏览器不支持时直接切。
+ * 系统明暗变化仍走 useTheme 即时生效，不过渡。
+ */
+export function setTheme(next: Theme): void {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('startViewTransition' in document)) {
+    prefsStore.set({ theme: next })
+    return
+  }
+  const html = document.documentElement
+  html.dataset.vt = 'blinds'
+  const transition = document.startViewTransition(() => {
+    // 属性要在回调里同步写好，新快照拿到的才是终态；不能等 React 的 effect
+    applyTheme(resolved(next))
+    prefsStore.set({ theme: next })
+  })
+  inFlight = transition
+  // 连点会让浏览器跳过前一个过渡，它的 finished 会被提前 settle（resolve 或 reject），所以只由最后那个负责清标记
+  const done = () => {
+    if (inFlight === transition) {
+      delete html.dataset.vt
+      inFlight = undefined
+    }
+  }
+  transition.finished.then(done, done)
 }
