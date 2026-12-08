@@ -111,7 +111,18 @@ export function listDoneSessions(db: DatabaseSync, limit: number, offset: number
   if (missing.length) {
     collect(rows(db, `SELECT session_id, module FROM attempts WHERE session_id IN (${missing.map(() => '?').join(',')}) AND module IS NOT NULL AND deleted = 0 ORDER BY seq`, ...missing))
   }
-  return { groups: sessions.map((s) => ({ session: s, modules: modulesOf.get(s.id) ?? [] })), total }
+  // 题组耗时 = 组内各题作答用时之和，中途搁置、隔天再练的时间不计入
+  const spentOf = new Map<string, number>()
+  if (ids.length) {
+    for (const r of rows<{ session_id: string; ms: number | null }>(
+      db,
+      `SELECT session_id, SUM(time_ms) AS ms FROM attempts WHERE session_id IN (${ids.map(() => '?').join(',')}) AND deleted = 0 GROUP BY session_id`,
+      ...ids,
+    )) {
+      spentOf.set(r.session_id, r.ms ?? 0)
+    }
+  }
+  return { groups: sessions.map((s) => ({ session: s, modules: modulesOf.get(s.id) ?? [], spentMs: spentOf.get(s.id) ?? 0 })), total }
 }
 
 export function questionsInSession(db: DatabaseSync, id: string): QuestionInSession[] {

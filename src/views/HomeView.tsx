@@ -32,7 +32,7 @@ import listStyles from '../components/QuestionList.module.css'
 import styles from './HomeView.module.css'
 
 /** 首页列几条最近作答的题 */
-const RECENT = 8
+const RECENT = 3
 
 /** 题型在界面上的说法 */
 const QTYPE_LABEL: Record<QType, string> = { single: '单选', multi: '多选', judge: '判断' }

@@ -120,10 +120,12 @@ export interface Session {
   ephemeral: boolean
 }
 
-/** 已结束的练习会话（题组），列表展示用：带上这组涉及的模块（按卷面顺序去重） */
+/** 已结束的练习会话（题组），列表展示用：带上这组涉及的模块（按卷面顺序去重）和实际答题用时 */
 export interface SessionGroup {
   session: Session
   modules: string[]
+  /** 题组耗时：组内各题作答 timeMs 之和（毫秒），与整组限时的计时口径一致 */
+  spentMs: number
 }
 
 export interface SessionPage {
