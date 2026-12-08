@@ -304,7 +304,7 @@ export default function SettingsView() {
               <label className={styles.field} onBlur={(e) => {
                 if (e.target instanceof HTMLInputElement) void doSave()
               }}>
-                <span>API Key{ai?.configured ? `（已保存 ${ai.hint}，要换一把就填）` : ''}</span>
+                <span>API Key</span>
                 <div className={styles.keyActions}>
                   <input
                     className={styles.input}
