@@ -79,8 +79,8 @@ function loadPanelLayout(id: string, fallback: Layout): Layout {
 
 /**
  * 答题页。一道题的生命周期：
- * 作答时提交后自动到下一题；会话进行中回到已答的题直接进修改状态（回看多半是为了改答案）；
- * 会话结束后回看已作答题目的解析。
+ * 作答时提交后自动到下一题；会话进行中回到已答的题直接进修改状态（回看多半是为了改答案），
+ * 保存修改后也自动翻到下一题；会话结束后回看已作答题目的解析。
  * seq 是地址里带的题号（#/practice/<id>/<题号>）：从这一题开始回看，翻页也走地址。
  * ctx 是从哪个列表进来的（?from=wrong|starred|history&…）：回看时「下一题」「回看」沿着这个列表走，
  * 走到头回列表，而不是原来那组题的下一题。
@@ -502,6 +502,13 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         return next
       })
       setPhase('submitted')
+      // 和首答同款：保存修改后自动翻到下一题，不用再多按一下确认键。
+      // 最后一题不自动翻（首答也是如此），留给用户按确认交卷
+      if (outcome.session.status !== 'active') {
+        setSummary(true)
+      } else if (index + 1 < detail.questions.length) {
+        goTo(index + 1)
+      }
     } catch (err) {
       // 没改成功就留在修改状态，选择还挂着，可以直接再提交
       setError(describeError(err))
