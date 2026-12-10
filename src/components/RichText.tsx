@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { PenLine } from 'lucide-react'
 import { renderHtml } from '../lib/sanitize'
 import { ANNOTATION_COLORS, type Annotation, type AnnotationColor } from '../../shared/types'
+import ImageLightbox from './ImageLightbox'
 import NoteEditor from './NoteEditor'
 import styles from './RichText.module.css'
 
@@ -200,26 +201,7 @@ export default function RichText({ html, className, field, annotations, onCreate
     create(color)
   }
 
-  // Esc 关闭放大层；用捕获阶段，赶在页面的答题快捷键之前
-  useEffect(() => {
-    if (!zoom) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setZoom(null)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [zoom])
-
-  // 题库里的图原始尺寸不大，放大层里适度放大，但不超过两倍
-  const onLoad = (e: SyntheticEvent<HTMLImageElement>) => {
-    const el = e.currentTarget
-    const scale = el.naturalWidth < 900 ? Math.min(2, 900 / el.naturalWidth) : 1
-    el.style.width = `${Math.round(el.naturalWidth * scale)}px`
-  }
-
+  // Esc 关闭、点任意处关闭、加载后适度放大，都在 ImageLightbox 里
   const onClick = (e: MouseEvent) => {
     dismissPreview()
     if (Date.now() - lastCreateAt.current < 300) return
@@ -231,7 +213,7 @@ export default function RichText({ html, className, field, annotations, onCreate
     }
     setActive(null)
     const img = (e.target as HTMLElement).closest('img')
-    if (img) setZoom(img.src)
+    if (img) setZoom(img.getAttribute('src') ?? img.src)
   }
 
   // 划词：松开鼠标时选区落在正文里就弹颜色工具条。原生选区保留着，选完颜色才清
@@ -395,14 +377,7 @@ export default function RichText({ html, className, field, annotations, onCreate
           </Suspense>,
           document.body,
         )}
-      {zoom &&
-        createPortal(
-          <div className={styles.zoom} data-lightbox onClick={() => setZoom(null)} role="dialog" aria-label="查看大图">
-            <img className={styles.zoomImg} src={zoom} alt="" onLoad={onLoad} />
-            <span className={styles.zoomHint}>点击任意处或按 Esc 关闭</span>
-          </div>,
-          document.body,
-        )}
+      {zoom && <ImageLightbox src={zoom} onClose={() => setZoom(null)} invertInDark />}
     </>
   )
 }

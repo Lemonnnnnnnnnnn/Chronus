@@ -1,10 +1,11 @@
-/* 题目卡上的自定义标签：一排安静的小 chip + 「标签」入口。制图纸风格：发丝线、无圆角，选中不用色 */
+/* 题目卡 header 行里的自定义标签：一排安静的小 chip + 「标签」入口。行内跟随地区、年份，可换行 */
 .root {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
-  margin: 2px 0 0;
+  margin-left: 10px;
+  vertical-align: middle;
   font-size: 12px;
   line-height: 1;
 }
@@ -53,6 +54,13 @@
   border-color: var(--ink-3);
   background: var(--tint);
   color: var(--ink);
+}
+
+/* 题目栏窄的时候（回看时题目区只占三分之一）只留 + 号；说明在悬停提示里，和 BookMark 同款 */
+@container (max-width: 460px) {
+  .add span {
+    display: none;
+  }
 }
 
 .editor {

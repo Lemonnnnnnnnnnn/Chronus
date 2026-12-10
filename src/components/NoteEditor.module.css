@@ -106,10 +106,17 @@
   background: var(--selection);
 }
 
-/* 笔记里的截图：缩在栏宽以内，别把框撑出横向滚动 */
+/* 笔记里的截图：缩在栏宽以内，别把框撑出横向滚动；选中后再单击放大查看。
+   光标给到包裹层：人手点击常带亚像素抖动，click 的 target 会落在包裹层而非 img */
 .editor :global(.milkdown img) {
   max-width: 100%;
   height: auto;
+}
+
+.editor :global(.milkdown img),
+.editor :global(.milkdown .milkdown-image-block),
+.editor :global(.milkdown .milkdown-image-inline) {
+  cursor: zoom-in;
 }
 
 /* 公式是正文不是可点击态，墨色；编辑器 UI（选中、工具条）仍走朱砂 */

@@ -420,7 +420,7 @@ export default function HistoryView() {
                       <ul className={listStyles.groupGrid}>
                         {recentGroups.map((g) => (
                           <li key={g.session.id}>
-                            <GroupRow group={g} />
+                            <GroupRow group={g} from="history" />
                           </li>
                         ))}
                       </ul>

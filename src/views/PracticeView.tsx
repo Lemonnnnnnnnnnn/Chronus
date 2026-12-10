@@ -178,6 +178,10 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const libNav = !!libFrom
   // 临时重练：?back= 带着发起处的地址（来源列表、来源题目的回看或来源小结），答完和退出都回那里；练习本身不进任何记录
   const drillBack = useMemo(() => new URLSearchParams(ctx ?? '').get('back'), [ctx])
+  // 小结的出口来源：从记录页（?from=…）点题组进来是回看旧题组，不是刚做完一组题，
+  // 小结不摆「再来一组 / 回到首页」，出口回那个记录页。记进 state：逐题回看会转到不带 from 的地址，
+  // 回小结时还得记得来处；换一组（组件重挂）才重置
+  const [summaryExit] = useState<'wrong' | 'starred' | 'history' | null>(() => libFrom as 'wrong' | 'starred' | 'history' | null)
   // 这条记录在可见列表里的邻居和序号（列表页登记的）
   const navEntry = libNav && meta ? getNavNeighbors(`${id}:${meta.seq + 1}`) : undefined
   const [neighbors, setNeighbors] = useState<AttemptNeighbors | null>(null)
@@ -813,6 +817,10 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     return (
       <SessionSummary
         detail={detail}
+        exitFrom={summaryExit}
+        onExit={() => {
+          if (summaryExit) navigate(`/${summaryExit}`)
+        }}
         onHome={() => navigate('/')}
         onReview={(i) => {
           if (seq === i + 1) setSummary(false)
@@ -901,6 +909,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           <span>
             {typeTag}
             {[question.region, question.year].filter(Boolean).join(' · ')}
+            {/* 自定义标签：纯筛选项，错题本 / 收藏 / 作答记录按它筛。答题中、回看时都能改 */}
+            <TagEditor qid={qid} onError={setError} focusRef={tagFocusRef} />
           </span>
           <span className={styles.metaRight}>
             {/* 临时重练：和收藏、停练并排的安静开关，只有回看态有；重练里不嵌套 */}
@@ -925,9 +935,6 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
             <span className={`${styles.no} num`}>NO. {String(index + 1).padStart(3, '0')}</span>
           </span>
         </div>
-
-        {/* 自定义标签：纯筛选项，错题本 / 收藏 / 作答记录按它筛。答题中、回看时都能改 */}
-        <TagEditor qid={qid} onError={setError} focusRef={tagFocusRef} />
 
         <RichText
           html={question.stem}
@@ -1208,15 +1215,28 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   )
 }
 
-/** 一组题做完（或中途结束）后的小结。临时重练单题答完不进小结：它有专门的简单结果页 */
+/** 记录页的名字：小结出口按钮的文案用 */
+const LIBRARY_TITLES: Record<'wrong' | 'starred' | 'history', string> = {
+  wrong: '错题本',
+  starred: '收藏',
+  history: '作答记录',
+}
+
+/** 一组题做完（或中途结束）后的小结。临时重练单题答完不进小结：它有专门的简单结果页。
+ *  从记录页（?from=…）回看旧题组时不摆「再来一组 / 回到首页」，只给一个回来源页的出口 */
 function SessionSummary({
   detail,
+  exitFrom,
+  onExit,
   onHome,
   onAgain,
   onReview,
   onDrill,
 }: {
   detail: SessionDetail
+  /** 从哪个记录页进来；不带「再来一组 / 回到首页」，出口回那个记录页 */
+  exitFrom?: 'wrong' | 'starred' | 'history' | null
+  onExit: () => void
   onHome: () => void
   onAgain: (body: CreateSessionBody) => Promise<void>
   /** 回到某一题（从 0 数） */
@@ -1260,24 +1280,32 @@ function SessionSummary({
           </p>
         )}
         <div className={styles.summaryActions}>
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            onClick={() =>
-              onAgain({
-                subject: detail.session.subject,
-                mode: detail.session.mode,
-                scope: detail.session.scope,
-                count: detail.session.total,
-                limit: detail.session.limit,
-              }).catch((err: unknown) => setAgainError(describeError(err)))
-            }
-          >
-            再来一组
-          </button>
-          <button type="button" className={styles.btn} onClick={onHome}>
-            回到首页
-          </button>
+          {exitFrom ? (
+            <button type="button" className={styles.btnPrimary} onClick={onExit}>
+              返回{LIBRARY_TITLES[exitFrom]}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                onClick={() =>
+                  onAgain({
+                    subject: detail.session.subject,
+                    mode: detail.session.mode,
+                    scope: detail.session.scope,
+                    count: detail.session.total,
+                    limit: detail.session.limit,
+                  }).catch((err: unknown) => setAgainError(describeError(err)))
+                }
+              >
+                再来一组
+              </button>
+              <button type="button" className={styles.btn} onClick={onHome}>
+                回到首页
+              </button>
+            </>
+          )}
         </div>
 
         {byModule.size > 0 && (

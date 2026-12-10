@@ -1,0 +1,83 @@
+/* 图片查看层。从 RichText 抽出来共用（题库内容单击放大、笔记编辑器选中后单击放大），配色全走 token */
+
+.zoom {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 32px 0;
+  background: var(--scrim);
+  cursor: grab;
+  overflow: hidden;
+}
+
+.zoomImg {
+  /* 宽度由组件按基准尺寸给定（width 属性），transform 负责缩放平移，纵横比永不破坏 */
+  height: auto;
+  background: var(--figure-bg);
+  box-shadow: 0 0 0 1px var(--figure-ring);
+  will-change: transform;
+  user-select: none;
+}
+
+.zoomHint {
+  position: relative;
+  z-index: 1;
+  margin: 14px 0 16px;
+  color: var(--scrim-ink);
+  font-size: 13px;
+}
+
+/* 工具条：缩放控制。stopPropagation 挡住冒泡，点按钮不会关掉整层。
+   提层是必须的：放大平移后的图片（transform 会创建层叠上下文）可能盖住工具条 */
+.toolbar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  cursor: default;
+}
+
+.toolBtn {
+  width: 28px;
+  height: 24px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toolBtn:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.pct {
+  min-width: 56px;
+  height: 24px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pct:hover {
+  color: var(--accent);
+}
+
+/* 暗色下题图反色，和行内看到的一致；用户截图不翻色（invertInDark 才开） */
+[data-theme="dark"] .invert .zoomImg {
+  background: transparent;
+  filter: invert(1) hue-rotate(180deg);
+}

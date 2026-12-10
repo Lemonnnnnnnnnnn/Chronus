@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { insert } from '@milkdown/kit/utils'
 import { Crepe, CrepeFeature } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
 import { resolveUploadPath, uploadNoteImage } from '../lib/uploads'
+import ImageLightbox from './ImageLightbox'
 import styles from './NoteEditor.module.css'
 
 interface NoteEditorProps {
@@ -30,6 +31,7 @@ const teardowns = new WeakMap<HTMLElement, Promise<void>>()
 
 export default function NoteEditor({ value, placeholder, className, autoFocus, onChange, onBlur }: NoteEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState<string | null>(null)
   const onChangeRef = useRef(onChange)
   const onBlurRef = useRef(onBlur)
   onChangeRef.current = onChange
@@ -60,6 +62,37 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
       e.preventDefault()
       e.stopPropagation()
       uploadThenInsert(file)
+    }
+    // 两段式：第一下点击交给编辑器选中图片（替换/说明按钮可用），图片已被选中时再点才放大。
+    // 选中与否要在 mousedown 捕获阶段快照：等 click 时 PM 已经把这次点击的目标选中了。
+    let downOnSelected = false
+    const onMouseDown = (e: MouseEvent): void => {
+      const host = (e.target as HTMLElement).closest<HTMLElement>('img, .milkdown-image-block, .milkdown-image-inline')
+      if (!host) {
+        downOnSelected = false
+        return
+      }
+      downOnSelected =
+        !!host.closest('.ProseMirror-selectednode') ||
+        !!host.closest('.milkdown-image-block.selected') ||
+        !!host.closest('.milkdown-image-inline.selected')
+    }
+    // 单击放大。注意不能只认 img：鼠标按下/抬起若跨过图片的小数坐标边缘，click 会派发到
+    // 包裹层（milkdown-image-block / image-wrapper）而非 img，所以向上找包裹层、再向下定位 img。
+    // 点击坐标不在图片矩形内的（操作按钮、说明文字、空白边缘）不放大。
+    const onClick = (e: MouseEvent): void => {
+      if (!downOnSelected) return
+      const target = e.target as HTMLElement
+      const host = target.closest<HTMLElement>('img, .milkdown-image-block, .milkdown-image-inline')
+      if (!host) return
+      if (target.closest('.operation, .image-edit, button, input, label')) return
+      const img = host.tagName === 'IMG' ? host : host.querySelector('img')
+      if (!img) return
+      const src = img.getAttribute('src')
+      if (!src) return
+      const r = img.getBoundingClientRect()
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return
+      setZoom(src)
     }
 
     void previous
@@ -101,6 +134,8 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
           if (cancelled) return
           root.addEventListener('paste', onTransfer, true)
           root.addEventListener('drop', onTransfer, true)
+          root.addEventListener('mousedown', onMouseDown, true)
+          root.addEventListener('click', onClick)
           if (autoFocus) root.querySelector<HTMLElement>('.ProseMirror')?.focus({ preventScroll: true })
         })
       })
@@ -110,11 +145,18 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
       cancelled = true
       root.removeEventListener('paste', onTransfer, true)
       root.removeEventListener('drop', onTransfer, true)
+      root.removeEventListener('mousedown', onMouseDown, true)
+      root.removeEventListener('click', onClick)
       // 销毁接在前一个实例的销毁链后面，谁都不会和别人的 DOM 打架
       teardowns.set(root, previous.then(() => crepe?.destroy?.()).then(() => {}))
     }
     // 只随挂载创建一次；初始值变化由父组件换 key 重建
   }, [])
 
-  return <div ref={rootRef} className={[styles.editor, className].filter(Boolean).join(' ')} />
+  return (
+    <>
+      <div ref={rootRef} className={[styles.editor, className].filter(Boolean).join(' ')} />
+      {zoom && <ImageLightbox src={zoom} onClose={() => setZoom(null)} />}
+    </>
+  )
 }

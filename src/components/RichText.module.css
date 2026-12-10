@@ -205,36 +205,4 @@
   font-size: 12px;
 }
 
-/* 放大层：幕布、提示字、图片衬底的颜色都跟着主题走（见 tokens.css），暗色下不再是一块白板压在亮幕布上 */
-.zoom {
-  position: fixed;
-  z-index: 50;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  background: var(--scrim);
-  cursor: zoom-out;
-}
-
-.zoomImg {
-  max-width: 92vw;
-  max-height: calc(100vh - 110px);
-  height: auto;
-  background: var(--figure-bg);
-  box-shadow: 0 0 0 1px var(--figure-ring);
-}
-
-/* 暗色下放大层同样反色，和行内看到的一致 */
-[data-theme="dark"] .zoomImg {
-  background: transparent;
-  filter: invert(1) hue-rotate(180deg);
-}
-
-.zoomHint {
-  margin-top: 14px;
-  color: var(--scrim-ink);
-  font-size: 13px;
-}
+/* 放大层抽到了 ImageLightbox（题库内容单击放大、笔记编辑器双击放大共用） */
