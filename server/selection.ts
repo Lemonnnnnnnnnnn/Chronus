@@ -7,14 +7,15 @@ import type { SessionMode } from '../shared/types'
  *   - 默认练习池是固定的：没做过的题，加上收藏、错题本和「蒙对」里的题（做对过也会再出，这是重做的本意）。
  *     做过又哪边都不在的题不再出；标了「不再练习」的题怎么都不出。
  *   - source = 'wrong' / 'starred' 时只出对应集合里的题（错题本、收藏页里按模块、大类重做）
- *   - 资料分析这类带材料的题按「材料」成组，同组连着出现、保持原顺序；组不拆开——
- *     一组里只要有一道题在练习池里，整组都出
- *   - 组卷时材料组优先、散题垫底：先挑组（优先找题数之和恰好凑满题量的组合，
- *     凑不出再装到最接近），剩下的空位最后才用散题补；同一层里散题排在所有组的后面，
- *     不插在两个组之间
- *   - 一次选多组时按地区打散：候选里有多个地区就轮流选，避免「能混却全同地区」
- *     的会话（比如定向练某个模块时连着抽同一地区的材料）；地区不够时再重复，填满优先。
- *     材料组横跨多地区时取主体地区（组内题数最多的地区）
+ *   - 材料成组是资料分析的专属玩法：只有资料分析的题按 material_id 归成单元（>= MIN_GROUP 才算组），
+ *     其他模块哪怕带 material_id 也一题一单元
+ *   - 定向资料分析（scope.modules 非空且全为资料分析，如首页单选模块、错题本/收藏按块重做）
+ *     才启用组优先逻辑：组优先装（优先找题数之和恰好凑满题量的组合，凑不出再装到最接近），
+ *     剩下的空位最后才用散题补，同一层里散题排在所有组的后面；选多组时按地区轮转，
+ *     避免「能混却全同地区」（材料组横跨多地区时取主体地区）
+ *   - 其他范围（混合练习、定向其他模块）：所有单元随机抽、按题量贪心装满——资料分析组
+ *     仍是单元、组内保持连续，但不优先、不凑满、不轮转地区、散题不垫底，抽到什么是什么，
+ *     各模块比例大致随池子构成
  *   - 没做过的先装；装不满才用收藏/错题里做过的
  */
 export interface PickParams extends ScopeParams {
@@ -58,6 +59,7 @@ export interface PickSource {
 
 interface Candidate {
   qid: string
+  module: string
   materialId: string | null
   region: string | null
 }
@@ -74,6 +76,9 @@ export interface Unit {
 
 /** 同一份材料至少有几道题才算「一组」；零散带材料的题按单题处理 */
 export const MIN_GROUP = 3
+
+/** 材料成组的专属模块：只有资料分析的题按 material_id 归成单元，其他模块一题一单元 */
+const GROUP_MODULE = '资料分析'
 
 const isGroup = (u: Unit) => u.qids.length >= MIN_GROUP
 const sizeOf = (units: Unit[]) => units.reduce((s, u) => s + u.qids.length, 0)
@@ -201,7 +206,7 @@ function chooseGroups(candidates: Unit[], need: number): Unit[] {
 }
 
 /**
- * 在一层候选（都是没做过的，或都是做过的）里装 need 个位置：
+ * 定向资料分析的一层装题（scope.modules 非空且全为资料分析）：
  * 材料组优先装（尽量精确凑满），剩下的空位才用散题垫底；
  * 返回的顺序就是这一层的呈现顺序：[组（随机顺序）…, 散题（随机顺序）…]。
  */
@@ -213,6 +218,24 @@ function fillTier(tier: Unit[], need: number): Unit[] {
   const singles = shuffle(tier.filter((u) => !isGroup(u)))
   const take = Math.min(need - used, singles.length)
   return [...chosen, ...singles.slice(0, take)]
+}
+
+/**
+ * 其他范围（混合练习、定向其他模块）的一层装题：所有单元随机抽、按题量贪心装满。
+ * 资料分析组仍是一个单元、不拆开，但不优先、不凑满、不轮转地区——抽到什么是什么，
+ * 各模块比例大致随池子构成。返回顺序就是抽取顺序（呈现顺序），散题可以穿插在组间。
+ */
+function fillMixed(tier: Unit[], need: number): Unit[] {
+  const picked: Unit[] = []
+  let used = 0
+  for (const u of shuffle(tier)) {
+    if (used >= need) break
+    if (used + u.qids.length <= need) {
+      picked.push(u)
+      used += u.qids.length
+    }
+  }
+  return picked
 }
 
 /** 范围条件。年份、地区按「出现在哪套卷子里」算：同一道题可能在多套卷子里出现 */
@@ -259,13 +282,17 @@ export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<
 }
 
 /**
- * 练习池里的题按材料归成的单元，由先出到后出排成几层：
+ * 练习池里的题归成的单元，由先出到后出排成几层：
  *   默认练习池：[没做过的]，[做过的、但还在习题本或蒙对里的]
  *   source = 'book'：[习题本里的全部]
+ * 只有资料分析的题按材料归成单元（>= MIN_GROUP），其他模块一题一单元。
  */
 function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[][] {
   const { sql, args } = scopeWhere(p)
-  const all = src.query<Candidate>(`SELECT qid, material_id AS materialId, region FROM questions WHERE ${sql}`, ...args)
+  const all = src.query<Candidate>(
+    `SELECT qid, module, material_id AS materialId, region FROM questions WHERE ${sql}`,
+    ...args,
+  )
   const inPool = (qid: string): boolean => {
     if (status.retired.has(qid)) return false
     if (p.source === 'wrong') return status.wrong.has(qid)
@@ -275,16 +302,21 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
     return true
   }
 
-  // 按材料归成单元；顺带记住每道题的地区，主体地区用于选多组时打散
+  // 资料分析的题按材料归桶；其余模块（哪怕带 material_id）和零散题一题一单元。
+  // 顺带记住每道题的地区，主体地区用于定向资料分析时选多组打散
   const regionOf = new Map<string, string>()
-  const byMaterial = new Map<string, string[]>()
+  const ziliaoByMaterial = new Map<string, string[]>()
+  const standalone: string[] = []
   for (const c of all) {
     if (!inPool(c.qid)) continue
     regionOf.set(c.qid, c.region ?? '')
-    const key = c.materialId ?? ''
-    const list = byMaterial.get(key)
-    if (list) list.push(c.qid)
-    else byMaterial.set(key, [c.qid])
+    if (c.module === GROUP_MODULE && c.materialId != null) {
+      const list = ziliaoByMaterial.get(c.materialId)
+      if (list) list.push(c.qid)
+      else ziliaoByMaterial.set(c.materialId, [c.qid])
+    } else {
+      standalone.push(c.qid)
+    }
   }
   // 主体地区：材料组里题数最多的地区；并列时取字典序最小的，保持稳定
   const mainRegion = (qids: string[]): string => {
@@ -311,10 +343,11 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
     review: qids.some((q) => status.book.has(q) || status.guessed.has(q)),
   })
   const units: Unit[] = []
-  for (const [materialId, qids] of byMaterial) {
-    if (materialId && qids.length >= MIN_GROUP) units.push(unit(qids, mainRegion(qids)))
+  for (const [, qids] of ziliaoByMaterial) {
+    if (qids.length >= MIN_GROUP) units.push(unit(qids, mainRegion(qids)))
     else for (const qid of qids) units.push(unit([qid], regionOf.get(qid) ?? ''))
   }
+  for (const qid of standalone) units.push(unit([qid], regionOf.get(qid) ?? ''))
 
   if (p.source) return [units]
   return [units.filter((u) => u.fresh), units.filter((u) => !u.fresh && u.review)]
@@ -323,14 +356,19 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
 export function pickQuestions(src: PickSource, status: QuestionStatus, params: PickParams): string[] {
   const tiers = poolUnits(src, status, params)
 
-  // 逐层装题：fresh 层整体在 review 层前面（分层语义优先于散题垫底——
-  // fresh 的散题排在 review 的组前面是允许的）；
-  // fillTier 返回的顺序（组在前、散题垫底）就是每层内的呈现顺序
+  // 组优先逻辑（组优先装、精确凑满、地区轮转、散题垫底）只在定向资料分析时启用：
+  // scope.modules 非空且全为资料分析。其他范围混合随机抽（fillMixed），
+  // 资料分析组仍不拆开但不优先
+  const targeted =
+    params.modules !== undefined && params.modules.length > 0 && params.modules.every((m) => m === GROUP_MODULE)
+
+  // 逐层装题：fresh 层整体在 review 层前面（分层语义两种模式都保留——
+  // fresh 的散题排在 review 的组前面是允许的）
   const ordered: Unit[] = []
   let used = 0
   for (const tier of tiers) {
     if (used >= params.count) break
-    const got = fillTier(tier, params.count - used)
+    const got = targeted ? fillTier(tier, params.count - used) : fillMixed(tier, params.count - used)
     ordered.push(...got)
     used += sizeOf(got)
   }

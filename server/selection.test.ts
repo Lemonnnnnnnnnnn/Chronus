@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import { pickQuestions, poolSize, type QuestionStatus } from './selection'
 
 // 用一个很小的假题库检验组卷规则：
-//   材料组 M1：g1 g2 g3 g4 g5（试卷题号 3 1 2 5 4）
-//   材料组 M2：h1 h2 h3
+//   材料组 M1：g1 g2 g3 g4 g5（资料分析，试卷题号 3 1 2 5 4）
+//   M2：h1 h2 h3（判断推理，带 material_id 但不成组——材料成组只属于资料分析）
 //   散题：s1 s2 s3（数量关系）、z1（资料分析，单独一道）、b1（broken）
 function fixture() {
   const db = new DatabaseSync(':memory:')
@@ -44,38 +44,47 @@ const status = (seen: string[], book: string[] = [], retired: string[] = [], gue
 }
 const ALL = ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3', 'z1', 's1', 's2', 's3']
 
-test('材料组整组出现、连在一起、保持试卷里的题号顺序', () => {
+test('混合练习：资料分析组仍完整连续、保持卷面顺序，其他模块散题可穿插', () => {
   const src = fixture()
-  const picked = pickQuestions(src, none(), base)
-  assert.equal(picked.length, 10)
-  const pos = picked.map((q, i) => [q, i] as const)
-  for (const m of ['M1', 'M2']) {
-    const members = pos.filter(([q]) => groupOf(q) === m).map(([, i]) => i)
-    const sorted = [...members].sort((a, b) => a - b)
-    // 组内题号连续
-    assert.deepEqual(sorted.map((i) => i - sorted[0]!), sorted.map((_, k) => k), `${m} 的题没有连在一起`)
+  // 全模块混合池：M1 仍是单元但不优先，抽到什么是什么；题量给足时全体出、组不拆开
+  const full = pickQuestions(src, none(), { ...base, count: 20 })
+  assert.equal(full.length, 12)
+  assert.deepEqual(full.filter((q) => groupOf(q) === 'M1'), ['g3', 'g1', 'g2', 'g5', 'g4'])
+  // 判断推理的 h 题不再成组：多次运行里应出现被打散、排到组前面的情形
+  let hScattered = false
+  let singleFirst = false
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 20 })
+    const hPos = picked.map((q, i) => [q, i] as const).filter(([q]) => groupOf(q) === 'M2').map(([, i]) => i)
+    const sorted = [...hPos].sort((a, b) => a - b)
+    if (!sorted.every((v, k) => v - sorted[0]! === k)) hScattered = true
+    if (picked.findIndex((q) => groupOf(q) === 'M1') > 0) singleFirst = true
   }
-  // M1 按 papers.seq 排序应是 g3 g1 g2 g5 g4
-  const m1 = picked.filter((q) => groupOf(q) === 'M1')
-  assert.deepEqual(m1, ['g3', 'g1', 'g2', 'g5', 'g4'])
-  // 不可作答的题不出现
-  assert.ok(!picked.includes('b1'))
+  assert.ok(hScattered, '20 次里应出现判断推理材料题被打散的情形（不再成组）')
+  assert.ok(singleFirst, '20 次里应出现散题排在资料分析组前面的情形（组不优先）')
+  // count=10：组要么整组在场要么不在，题量不超
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    assert.ok(picked.length >= 6 && picked.length <= 10, `题量异常：${picked.length}`)
+    const m1 = picked.filter((q) => groupOf(q) === 'M1').length
+    assert.ok(m1 === 0 || m1 === 5, `M1 被拆开（${m1} 题）`)
+    if (m1 === 5) {
+      assert.deepEqual(picked.filter((q) => groupOf(q) === 'M1'), ['g3', 'g1', 'g2', 'g5', 'g4'])
+    }
+    assert.ok(!picked.includes('b1'))
+  }
   src.db.close()
 })
 
 test('放不下的组整组跳过，题量不会超，也不拆组', () => {
   const src = fixture()
-  // 只要 6 题：M1（5 题）放得下，但再放 M2（3 题）就超了；散题补位
-  const picked = pickQuestions(src, none(), { ...base, count: 6 })
-  assert.equal(picked.length, 6)
-  const counts = { M1: 0, M2: 0, single: 0 }
-  for (const q of picked) {
-    const g = groupOf(q)
-    if (g) counts[g]++
-    else counts.single++
-  }
-  for (const [g, size] of [['M1', 5], ['M2', 3]] as const) {
-    assert.ok(counts[g] === 0 || counts[g] === size, `${g} 被拆开了（${counts[g]} 题）`)
+  // 只要 6 题：M1（5 题）要么整组要么不出；判断推理的 h 题现在是散题，正常补位
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 6 })
+    assert.equal(picked.length, 6)
+    const m1 = picked.filter((q) => groupOf(q) === 'M1').length
+    assert.ok(m1 === 0 || m1 === 5, `M1 被拆开（${m1} 题）`)
+    assert.ok(!picked.includes('b1'))
   }
   src.db.close()
 })
@@ -90,16 +99,18 @@ test('只出资料分析、题量小于一组时，宁少不拆', () => {
 
 test('没做过的先出；做过的题只有还在习题本里的才会再出', () => {
   const src = fixture()
-  // 做过的散题不在习题本里：5 个位置全从没做过的材料组里出
-  const picked = pickQuestions(src, status(['s1', 's2', 's3', 'z1']), { ...base, count: 5 })
-  assert.equal(picked.length, 5)
+  // 做过的散题不在习题本里：没做过的只有判断推理散题和资料分析组，
+  // 3 个位置装不下组，全从没做过的散题里出
+  const picked = pickQuestions(src, status(['s1', 's2', 's3', 'z1']), { ...base, count: 3 })
+  assert.equal(picked.length, 3)
   assert.ok(!picked.some((q) => ['s1', 's2', 's3', 'z1'].includes(q)))
+  assert.ok(picked.every((q) => groupOf(q) === 'M2'), `应全是没做过的判断推理散题：${picked.join(',')}`)
 
-  // 习题本里的题会再出：没做过的题放不进剩下的位置时，用它补
-  const review = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], ['s2']), { ...base, count: 1 })
+  // 习题本里的题会再出：没做过的单元装不进剩下的位置时，用它补
+  const review = pickQuestions(src, status(['s1', 's2', 's3', 'z1', 'h1', 'h2', 'h3'], ['s2']), { ...base, count: 1 })
   assert.deepEqual(review, ['s2'])
 
-  // 没做过的够用时，不出习题本里做过的
+  // 没做过的够用时，不出习题本里做过的：3 题全是没做过的判断推理散题
   const enough = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], ['s2']), { ...base, count: 3 })
   assert.deepEqual([...enough].sort(), ['h1', 'h2', 'h3'])
   src.db.close()
@@ -162,6 +173,17 @@ test('按模块重做（source = wrong / starred）：只出对应集合里的�
   assert.deepEqual([...wrongPick].sort(), ['g1', 'g2', 'h1', 's1'])
   // h1 h2 h3 原是一组，错题本里只有 h1：按单题出
   assert.ok(!wrongPick.includes('h2'))
+  // 判断推理的整组错题也不再成组：三道都在错题本里也是三道散题
+  const wrongH = pickQuestions(src, status([], ['h1', 'h2', 'h3']), { ...base, count: 50, source: 'wrong' })
+  assert.deepEqual([...wrongH].sort(), ['h1', 'h2', 'h3'])
+  // 资料分析的整组错题仍成组：定向资料分析重做时按组出
+  const wrongG = pickQuestions(src, status([], ['g1', 'g2', 'g3']), {
+    ...base,
+    count: 50,
+    source: 'wrong',
+    modules: ['资料分析'],
+  })
+  assert.deepEqual(wrongG, ['g3', 'g1', 'g2'])
   const starredPick = pickQuestions(src, st, { ...base, count: 50, source: 'starred' })
   assert.deepEqual([...starredPick].sort(), ['s1', 'z1'])
   // 叠加大类筛选
@@ -233,7 +255,7 @@ function orderFixture() {
 test('优先精确凑满题量：10 题选 5+5 两组，而不是 6 题组 + 散题', () => {
   const src = orderFixture()
   for (let run = 0; run < 10; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['资料分析'] })
     assert.equal(picked.length, 10)
     // 恰好两个 5 题组整组出现；6 题组和散题都不出现
     assert.equal(picked.filter((q) => q[0] === 'c' || q[0] === 't').length, 0)
@@ -245,7 +267,7 @@ test('优先精确凑满题量：10 题选 5+5 两组，而不是 6 题组 + 散
 
 test('凑不出精确值时留最少空位：15 题 = 5+6 两组 + 4 道散题垫底', () => {
   const src = orderFixture()
-  const picked = pickQuestions(src, none(), { ...base, count: 15 })
+  const picked = pickQuestions(src, none(), { ...base, count: 15, modules: ['资料分析'] })
   assert.equal(picked.length, 15)
   // 组的部分是 5+6=11（不超过 15 的最大组组合），剩下 4 题用散题
   assert.equal(picked.filter((q) => q[0] === 'c').length, 6)
@@ -262,7 +284,7 @@ test('凑不出精确值时留最少空位：15 题 = 5+6 两组 + 4 道散题�
 test('散题垫底：散题不得插在两个组之间', () => {
   const src = orderFixture()
   for (let run = 0; run < 30; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 13 })
+    const picked = pickQuestions(src, none(), { ...base, count: 13, modules: ['资料分析'] })
     assert.equal(picked.length, 13)
     // 13 = 5+6 两组 + 2 散：一旦出现散题，后面就不能再出现组题
     let seenSingle = false
@@ -280,7 +302,7 @@ test('只有一个 6 题组、其余散题：10 题 = 6 题组连续在前 + 4 �
   src.put(['d1', 'd2', 'd3', 'd4', 'd5', 'd6'], 'M9')
   src.put(['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'], null, '资料分析', '综合')
   for (let run = 0; run < 20; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['资料分析'] })
     assert.equal(picked.length, 10)
     // 组在前且连续，散题垫底，每次垫的散题可以不同
     assert.ok(picked.slice(0, 6).every((q) => q[0] === 'd'), `组没有连续排在最前：${picked.join(',')}`)
@@ -301,7 +323,7 @@ test('无组纯散题：只能出散题时正常补位', () => {
 
 test('组的总量填不满题量：组有多少装多少，散题垫底', () => {
   const src = orderFixture()
-  const picked = pickQuestions(src, none(), { ...base, count: 30 })
+  const picked = pickQuestions(src, none(), { ...base, count: 30, modules: ['资料分析'] })
   // 池里一共 16 题在组里 + 8 道散题，全出且不重复
   assert.equal(picked.length, 24)
   const all = [
@@ -319,7 +341,11 @@ test('分层优先于散题垫底：fresh 层的散题排在 review 层的组前
   src.put(['r1', 'r2', 'r3', 'r4'], 'R1')
   src.put(['u1', 'u2', 'u3'], null, '资料分析', '综合')
   // R1 全做过、r1 在习题本里 → review 层；u1..u3 没做过 → fresh 层
-  const picked = pickQuestions(src, status(['r1', 'r2', 'r3', 'r4'], ['r1']), { ...base, count: 8 })
+  const picked = pickQuestions(src, status(['r1', 'r2', 'r3', 'r4'], ['r1']), {
+    ...base,
+    count: 8,
+    modules: ['资料分析'],
+  })
   // 池里一共 7 题：fresh 散题整体在前，review 的 R1 整组在后、不拆开
   assert.equal(picked.length, 7)
   assert.deepEqual([...picked.slice(0, 3)].sort(), ['u1', 'u2', 'u3'])
@@ -342,7 +368,7 @@ test('随机性：凑满同一题量的等价组合会变化', () => {
   src.put(['t1', 't2', 't3', 't4'], null, '资料分析', '综合')
   const shapes = new Set<string>()
   for (let run = 0; run < 40; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 11 })
+    const picked = pickQuestions(src, none(), { ...base, count: 11, modules: ['资料分析'] })
     // 每次都应精确凑满 11 题，不用散题；用到了哪些尺寸的组会变化
     assert.equal(picked.length, 11)
     assert.ok(picked.every((q) => q[0] !== 't'), `应全部用材料组凑满：${picked.join(',')}`)
@@ -361,7 +387,7 @@ test('选多组时按地区打散：同尺寸候选跨地区时，两组应来�
   src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '上海')
   src.put(['c1', 'c2', 'c3', 'c4', 'c5'], 'M3', '资料分析', '增长', '北京')
   for (let run = 0; run < 20; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['资料分析'] })
     assert.equal(picked.length, 10)
     const sh = picked.filter((q) => q[0] === 'a' || q[0] === 'b').length
     const bj = picked.filter((q) => q[0] === 'c').length
@@ -375,7 +401,7 @@ test('只有同一地区的组时允许同源：填满优先于地区打散', ()
   const src = bareFixture()
   src.put(['a1', 'a2', 'a3', 'a4', 'a5'], 'M1', '资料分析', '增长', '上海')
   src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '上海')
-  const picked = pickQuestions(src, none(), { ...base, count: 10 })
+  const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['资料分析'] })
   // 池里只有上海的组：两个 5 题组都出（同源），不因打散而少出题
   assert.equal(picked.length, 10)
   assert.deepEqual(
@@ -393,7 +419,7 @@ test('跨尺寸精确解也按地区打散：11 题 = 6+5 两组来自不同地�
   src.put(['c1', 'c2', 'c3', 'c4', 'c5'], 'M3', '资料分析', '增长', '上海')
   src.put(['d1', 'd2', 'd3', 'd4', 'd5'], 'M4', '资料分析', '增长', '北京')
   for (let run = 0; run < 20; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 11 })
+    const picked = pickQuestions(src, none(), { ...base, count: 11, modules: ['资料分析'] })
     assert.equal(picked.length, 11)
     // 不拆组：6 题组整组 + 5 题组整组，且两个地区不重合
     const sh = picked.filter((q) => q[0] === 'a' || q[0] === 'c').length
@@ -410,7 +436,7 @@ test('地区数不够时重复使用：20 题选 4 组，地区尽量混、题�
   src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '上海')
   src.put(['c1', 'c2', 'c3', 'c4', 'c5'], 'M3', '资料分析', '增长', '上海')
   src.put(['d1', 'd2', 'd3', 'd4', 'd5'], 'M4', '资料分析', '增长', '北京')
-  const picked = pickQuestions(src, none(), { ...base, count: 20 })
+  const picked = pickQuestions(src, none(), { ...base, count: 20, modules: ['资料分析'] })
   assert.equal(picked.length, 20)
   // 4 组全出（填满优先），北京组一定被交错进来
   assert.equal(picked.filter((q) => q[0] === 'd').length, 5)
@@ -425,11 +451,33 @@ test('材料组跨多地区时取主体地区：多数题所在地区决定打�
   src.put(['a5'], 'M1', '资料分析', '增长', '江苏')
   src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '北京')
   for (let run = 0; run < 20; run++) {
-    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['资料分析'] })
     assert.equal(picked.length, 10)
     // 两个组应被打散：M1（主体上海）+ M2（北京）都在
     assert.equal(picked.filter((q) => q[0] === 'a').length, 5)
     assert.equal(picked.filter((q) => q[0] === 'b').length, 5)
   }
+  src.db.close()
+})
+
+test('定向政治理论：材料不成组，全部按散题随机抽', () => {
+  const src = bareFixture()
+  // 政治理论两个材料（沪/京各 5 题）；定向该模块时不再成组，全部当散题随机抽
+  src.put(['p1', 'p2', 'p3', 'p4', 'p5'], 'P1', '政治理论', '时政', '上海')
+  src.put(['p6', 'p7', 'p8', 'p9', 'p10'], 'P2', '政治理论', '时政', '北京')
+  let separated = 0
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['政治理论'] })
+    assert.equal(picked.length, 10)
+    const idx = picked.map((q, i) => [q, i] as const)
+    const sh = idx.filter(([q]) => Number(q.slice(1)) <= 5).map(([, i]) => i)
+    const bj = idx.filter(([q]) => Number(q.slice(1)) > 5).map(([, i]) => i)
+    const contiguous = (arr: number[]) => {
+      const s = [...arr].sort((a, b) => a - b)
+      return s.every((v, k) => v - s[0]! === k)
+    }
+    if (!contiguous(sh) || !contiguous(bj)) separated++
+  }
+  assert.ok(separated > 0, '20 次里应出现材料题被分散的情形（不再有组连续保证）')
   src.db.close()
 })
