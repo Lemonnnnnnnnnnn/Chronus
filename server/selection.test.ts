@@ -9,14 +9,14 @@ import { pickQuestions, poolSize, type QuestionStatus } from './selection'
 //   散题：s1 s2 s3（数量关系）、z1（资料分析，单独一道）、b1（broken）
 function fixture() {
   const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, broken INTEGER DEFAULT 0)')
+  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0)')
   db.exec('CREATE TABLE papers (qid TEXT, paper TEXT, region TEXT, year INTEGER, seq INTEGER)')
-  const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, broken) VALUES (?, ?, ?, ?, ?)')
-  for (const q of ['g1', 'g2', 'g3', 'g4', 'g5']) ins.run(q, '资料分析', '增长', 'M1', 0)
-  for (const q of ['h1', 'h2', 'h3']) ins.run(q, '判断推理', '逻辑判断', 'M2', 0)
-  ins.run('z1', '资料分析', '综合', null, 0)
-  for (const q of ['s1', 's2', 's3']) ins.run(q, '数量关系', '数学运算', null, 0)
-  ins.run('b1', '数量关系', '数学运算', null, 1)
+  const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, region, broken) VALUES (?, ?, ?, ?, ?, ?)')
+  for (const q of ['g1', 'g2', 'g3', 'g4', 'g5']) ins.run(q, '资料分析', '增长', 'M1', '', 0)
+  for (const q of ['h1', 'h2', 'h3']) ins.run(q, '判断推理', '逻辑判断', 'M2', '', 0)
+  ins.run('z1', '资料分析', '综合', null, '', 0)
+  for (const q of ['s1', 's2', 's3']) ins.run(q, '数量关系', '数学运算', null, '', 0)
+  ins.run('b1', '数量关系', '数学运算', null, '', 1)
   const paper = db.prepare('INSERT INTO papers (qid, paper, region, year, seq) VALUES (?, ?, ?, ?, ?)')
   // 题号故意打乱，检验组内会恢复顺序
   ;['g3', 'g1', 'g2', 'g5', 'g4'].forEach((q, i) => paper.run(q, 'P', '江苏', 2020, i + 1))
@@ -208,14 +208,14 @@ test('按大类收窄', () => {
 
 // —— 材料组优先、散题垫底 ——
 
-/** 只有表结构的小题库，测试自己插题：put(题号列表, 材料 id)，散题传 null */
+/** 只有表结构的小题库，测试自己插题：put(题号列表, 材料 id, 模块, 大类, 地区)，散题材料传 null */
 function bareFixture() {
   const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, broken INTEGER DEFAULT 0)')
+  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0)')
   db.exec('CREATE TABLE papers (qid TEXT, paper TEXT, region TEXT, year INTEGER, seq INTEGER)')
-  const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, broken) VALUES (?, ?, ?, ?, ?)')
-  const put = (qids: string[], material: string | null, module = '资料分析', category = '增长') => {
-    for (const q of qids) ins.run(q, module, category, material, 0)
+  const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, region, broken) VALUES (?, ?, ?, ?, ?, ?)')
+  const put = (qids: string[], material: string | null, module = '资料分析', category = '增长', region = '') => {
+    for (const q of qids) ins.run(q, module, category, material, region, 0)
   }
   return { db, put, query: <T>(sql: string, ...params: (string | number | null)[]) => db.prepare(sql).all(...params) as T[] }
 }
@@ -349,5 +349,87 @@ test('随机性：凑满同一题量的等价组合会变化', () => {
     shapes.add([...picked].map((q) => q[0]).sort().join(''))
   }
   assert.ok(shapes.size >= 2, `多次组卷应出现不同的等价组合，实际只有：${[...shapes].join(' / ')}`)
+  src.db.close()
+})
+
+// —— 选多组时按地区打散 ——
+
+test('选多组时按地区打散：同尺寸候选跨地区时，两组应来自不同地区', () => {
+  const src = bareFixture()
+  // 三个 5 题组：上海两个、北京一个（模拟政治理论沪4京1的情形）
+  src.put(['a1', 'a2', 'a3', 'a4', 'a5'], 'M1', '资料分析', '增长', '上海')
+  src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '上海')
+  src.put(['c1', 'c2', 'c3', 'c4', 'c5'], 'M3', '资料分析', '增长', '北京')
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    assert.equal(picked.length, 10)
+    const sh = picked.filter((q) => q[0] === 'a' || q[0] === 'b').length
+    const bj = picked.filter((q) => q[0] === 'c').length
+    assert.equal(sh, 5, `应有且只有一个上海组：${picked.join(',')}`)
+    assert.equal(bj, 5, `北京组应被选上以混开地区：${picked.join(',')}`)
+  }
+  src.db.close()
+})
+
+test('只有同一地区的组时允许同源：填满优先于地区打散', () => {
+  const src = bareFixture()
+  src.put(['a1', 'a2', 'a3', 'a4', 'a5'], 'M1', '资料分析', '增长', '上海')
+  src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '上海')
+  const picked = pickQuestions(src, none(), { ...base, count: 10 })
+  // 池里只有上海的组：两个 5 题组都出（同源），不因打散而少出题
+  assert.equal(picked.length, 10)
+  assert.deepEqual(
+    [...picked].sort(),
+    [...['a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2', 'b3', 'b4', 'b5']].sort(),
+  )
+  src.db.close()
+})
+
+test('跨尺寸精确解也按地区打散：11 题 = 6+5 两组来自不同地区', () => {
+  const src = bareFixture()
+  // 6 题组和 5 题组各两个，沪京各半：11 = 6+5 是唯一精确组合（走子集和游走路径）
+  src.put(['a1', 'a2', 'a3', 'a4', 'a5', 'a6'], 'M1', '资料分析', '增长', '上海')
+  src.put(['b1', 'b2', 'b3', 'b4', 'b5', 'b6'], 'M2', '资料分析', '增长', '北京')
+  src.put(['c1', 'c2', 'c3', 'c4', 'c5'], 'M3', '资料分析', '增长', '上海')
+  src.put(['d1', 'd2', 'd3', 'd4', 'd5'], 'M4', '资料分析', '增长', '北京')
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 11 })
+    assert.equal(picked.length, 11)
+    // 不拆组：6 题组整组 + 5 题组整组，且两个地区不重合
+    const sh = picked.filter((q) => q[0] === 'a' || q[0] === 'c').length
+    assert.ok(sh === 6 || sh === 5, `两组应来自不同地区（上海侧题数只能是整组的 6 或 5）：${picked.join(',')}`)
+    assert.ok(picked.every((q) => q[0] !== 't'), '应全部用材料组凑满')
+  }
+  src.db.close()
+})
+
+test('地区数不够时重复使用：20 题选 4 组，地区尽量混、题量不缩水', () => {
+  const src = bareFixture()
+  // 四个 5 题组：上海三个、北京一个
+  src.put(['a1', 'a2', 'a3', 'a4', 'a5'], 'M1', '资料分析', '增长', '上海')
+  src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '上海')
+  src.put(['c1', 'c2', 'c3', 'c4', 'c5'], 'M3', '资料分析', '增长', '上海')
+  src.put(['d1', 'd2', 'd3', 'd4', 'd5'], 'M4', '资料分析', '增长', '北京')
+  const picked = pickQuestions(src, none(), { ...base, count: 20 })
+  assert.equal(picked.length, 20)
+  // 4 组全出（填满优先），北京组一定被交错进来
+  assert.equal(picked.filter((q) => q[0] === 'd').length, 5)
+  assert.equal(picked.filter((q) => q[0] !== 'd').length, 15)
+  src.db.close()
+})
+
+test('材料组跨多地区时取主体地区：多数题所在地区决定打散归属', () => {
+  const src = bareFixture()
+  // M1 主要在上海（4/5），算上海组；M2 全在北京
+  src.put(['a1', 'a2', 'a3', 'a4'], 'M1', '资料分析', '增长', '上海')
+  src.put(['a5'], 'M1', '资料分析', '增长', '江苏')
+  src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2', '资料分析', '增长', '北京')
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    assert.equal(picked.length, 10)
+    // 两个组应被打散：M1（主体上海）+ M2（北京）都在
+    assert.equal(picked.filter((q) => q[0] === 'a').length, 5)
+    assert.equal(picked.filter((q) => q[0] === 'b').length, 5)
+  }
   src.db.close()
 })

@@ -12,6 +12,9 @@ import type { SessionMode } from '../shared/types'
  *   - 组卷时材料组优先、散题垫底：先挑组（优先找题数之和恰好凑满题量的组合，
  *     凑不出再装到最接近），剩下的空位最后才用散题补；同一层里散题排在所有组的后面，
  *     不插在两个组之间
+ *   - 一次选多组时按地区打散：候选里有多个地区就轮流选，避免「能混却全同地区」
+ *     的会话（比如定向练某个模块时连着抽同一地区的材料）；地区不够时再重复，填满优先。
+ *     材料组横跨多地区时取主体地区（组内题数最多的地区）
  *   - 没做过的先装；装不满才用收藏/错题里做过的
  */
 export interface PickParams extends ScopeParams {
@@ -56,10 +59,13 @@ export interface PickSource {
 interface Candidate {
   qid: string
   materialId: string | null
+  region: string | null
 }
 
 export interface Unit {
   qids: string[]
+  /** 组的主体地区：组内题数最多的地区，选多组时用它打散；散题就是自己所在的地区 */
+  region: string
   /** 组里有没做过的题 */
   fresh: boolean
   /** 组里有习题本里的题 */
@@ -81,13 +87,61 @@ export function shuffle<T>(items: T[]): T[] {
 }
 
 /**
+ * 每个尺寸该用几组已经定下后，按地区把具体的组挑出来：
+ * 全局轮流用「当前选得最少的地区」，候选里有多个地区时选出的组尽量不同地区，
+ * 地区不够了才重复（填满优先）；同地区内具体挑哪组随机，多次组卷有变化。
+ */
+function pickUnitsSpread(bySizeCount: Array<[size: number, count: number]>, bySize: Map<number, Unit[]>): Unit[] {
+  // 每个尺寸的候选按地区分桶，桶内与桶间都打乱（桶序同时充当并列地区间的随机次序）
+  const pools = new Map<number, Map<string, Unit[]>>()
+  for (const [size] of bySizeCount) {
+    const buckets = new Map<string, Unit[]>()
+    for (const u of shuffle([...bySize.get(size)!])) {
+      const list = buckets.get(u.region)
+      if (list) list.push(u)
+      else buckets.set(u.region, [u])
+    }
+    pools.set(size, buckets)
+  }
+  const usage = new Map<string, number>()
+  const out: Unit[] = []
+  // 一轮一轮地取：每轮里每个还有余量的尺寸各取一组，取全局用得最少的地区
+  let left = bySizeCount.reduce((s, [, c]) => s + c, 0)
+  for (let round = 0; left > 0; round++) {
+    for (const [size, count] of bySizeCount) {
+      if (round >= count) continue
+      const buckets = pools.get(size)!
+      let bestRegion: string | null = null
+      let bestN = Number.POSITIVE_INFINITY
+      for (const [r, list] of buckets) {
+        if (list.length === 0) continue
+        const n = usage.get(r) ?? 0
+        if (n < bestN) {
+          bestN = n
+          bestRegion = r
+        }
+      }
+      // 每个尺寸的选取数不超过其候选数（两个入口都保证），余量未满时必有存货
+      const region = bestRegion!
+      const u = buckets.get(region)!.pop()!
+      usage.set(region, (usage.get(region) ?? 0) + 1)
+      out.push(u)
+      left--
+    }
+  }
+  return out
+}
+
+/**
  * 从候选的材料组里挑组装进 need 个位置：
  *   - 优先找题数之和恰好等于 need 的组合，把 10/15/20 这类整题量精确对上；
  *     凑不出精确值时取「不超过 need 的最大可达和」，空位留给散题补（最优适配）。
  *   - 同尺寸均匀组合（10 = 5+5、15 = 5+5+5、20 = 4×5……）最可预期，优先尝试：
  *     只要某个尺寸能整除 need 且组数够，就用该尺寸凑满，具体挑哪几组随机。
- *   - 均匀组合凑不出时，打乱候选、沿子集和可行性表走（能放就放），
- *     走到哪种组合、落在哪几组由打乱顺序决定，同一层多次组卷结果有变化。
+ *   - 选多组时按地区打散（pickUnitsSpread）：均匀组合和子集和游走两条路都经过它，
+ *     候选里有多个地区时选出的组不会全是同一个地区。
+ *   - 均匀组合凑不出时，打乱候选、沿子集和可行性表走（能放就放）定下每个尺寸用几组，
+ *     走到哪种组合由打乱顺序决定，同一层多次组卷结果有变化。
  *
  * 候选最多几百组、need 一般不超过几十：可行性表是 O(组数 × need)，开销可忽略。
  */
@@ -105,7 +159,8 @@ function chooseGroups(candidates: Unit[], need: number): Unit[] {
   for (const s of sizes) {
     const available = bySize.get(s)!.length
     if (need % s === 0 && need / s <= available) {
-      return shuffle([...bySize.get(s)!]).slice(0, need / s)
+      // 同尺寸均匀组合：按地区轮流挑，地区够时各不相同，不够时重复得尽量少
+      return pickUnitsSpread([[s, need / s]], bySize)
     }
   }
 
@@ -137,7 +192,12 @@ function chooseGroups(candidates: Unit[], need: number): Unit[] {
       rest -= s
     }
   }
-  return chosen
+
+  // 游走只定「每个尺寸用几组」；具体的组按地区重新挑一遍：
+  // 同尺寸等量置换不改变总题数，但能把地区混开
+  const countBySize = new Map<number, number>()
+  for (const g of chosen) countBySize.set(g.qids.length, (countBySize.get(g.qids.length) ?? 0) + 1)
+  return pickUnitsSpread([...countBySize], bySize)
 }
 
 /**
@@ -205,7 +265,7 @@ export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<
  */
 function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[][] {
   const { sql, args } = scopeWhere(p)
-  const all = src.query<Candidate>(`SELECT qid, material_id AS materialId FROM questions WHERE ${sql}`, ...args)
+  const all = src.query<Candidate>(`SELECT qid, material_id AS materialId, region FROM questions WHERE ${sql}`, ...args)
   const inPool = (qid: string): boolean => {
     if (status.retired.has(qid)) return false
     if (p.source === 'wrong') return status.wrong.has(qid)
@@ -215,25 +275,45 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
     return true
   }
 
-  // 按材料归成单元
+  // 按材料归成单元；顺带记住每道题的地区，主体地区用于选多组时打散
+  const regionOf = new Map<string, string>()
   const byMaterial = new Map<string, string[]>()
   for (const c of all) {
     if (!inPool(c.qid)) continue
+    regionOf.set(c.qid, c.region ?? '')
     const key = c.materialId ?? ''
     const list = byMaterial.get(key)
     if (list) list.push(c.qid)
     else byMaterial.set(key, [c.qid])
   }
-  const unit = (qids: string[]): Unit => ({
+  // 主体地区：材料组里题数最多的地区；并列时取字典序最小的，保持稳定
+  const mainRegion = (qids: string[]): string => {
+    const counts = new Map<string, number>()
+    for (const q of qids) {
+      const r = regionOf.get(q) ?? ''
+      counts.set(r, (counts.get(r) ?? 0) + 1)
+    }
+    let best = ''
+    let bestN = -1
+    for (const [r, n] of counts) {
+      if (n > bestN || (n === bestN && r < best)) {
+        best = r
+        bestN = n
+      }
+    }
+    return best
+  }
+  const unit = (qids: string[], region: string): Unit => ({
     qids,
+    region,
     // 一组里有一道没做过（或者还在习题本、蒙对里），这一组就还在练习池里
     fresh: qids.some((q) => !status.seen.has(q)),
     review: qids.some((q) => status.book.has(q) || status.guessed.has(q)),
   })
   const units: Unit[] = []
   for (const [materialId, qids] of byMaterial) {
-    if (materialId && qids.length >= MIN_GROUP) units.push(unit(qids))
-    else for (const qid of qids) units.push(unit([qid]))
+    if (materialId && qids.length >= MIN_GROUP) units.push(unit(qids, mainRegion(qids)))
+    else for (const qid of qids) units.push(unit([qid], regionOf.get(qid) ?? ''))
   }
 
   if (p.source) return [units]
