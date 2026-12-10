@@ -15,11 +15,13 @@ test('openAppDb 在空目录里建库并跑完迁移', () => {
   for (const t of ['sessions', 'session_questions', 'attempts', 'favorites', 'notes', 'ai_cache', 'sync_state', 'app_settings', 'ai_sessions', 'ai_messages', 'annotations']) {
     assert.ok(tables.includes(t), `missing table ${t}`)
   }
-  assert.equal(row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 10)
-
-  // 迁移 8 之后：session_questions 是单列主键、四张新同步表都有同步列
+  // 迁移 11 之后：作答带着题目出处的地区、年份，统计和筛选不必联题库
   const columnsOf = (t: string) =>
     rows<{ name: string }>(db, `SELECT name FROM pragma_table_info('${t}') ORDER BY name`).map((r) => r.name)
+  assert.deepEqual(columnsOf('attempts').filter((c) => c === 'region' || c === 'year'), ['region', 'year'])
+  assert.equal(row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 11)
+
+  // 迁移 8 之后：session_questions 是单列主键、四张新同步表都有同步列
   assert.ok(columnsOf('session_questions').includes('id'))
   for (const t of ['session_questions', 'app_settings', 'ai_sessions', 'ai_messages']) {
     for (const col of ['updated_at', 'deleted']) assert.ok(columnsOf(t).includes(col), `${t} missing ${col}`)
@@ -58,6 +60,6 @@ test('迁移重复执行是幂等的', () => {
   const file = path.join(dir, 'app.db')
   openAppDb(file).close()
   const again = openAppDb(file)
-  assert.equal(row<{ n: number }>(again, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 10)
+  assert.equal(row<{ n: number }>(again, 'SELECT COUNT(*) AS n FROM schema_migrations')?.n, 11)
   again.close()
 })

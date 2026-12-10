@@ -182,6 +182,10 @@ export interface AttemptFilter {
   /** 解题时长的档位，见 shared/duration.ts */
   durations?: string[]
   results?: AttemptResult[]
+  /** 题目出处（冗余在作答里）的年份；空 = 不限 */
+  years?: number[]
+  /** 题目出处的地区；空 = 不限 */
+  regions?: string[]
   limit: number
   offset: number
 }
@@ -196,12 +200,31 @@ export interface AttemptStat {
   avgMs: number | null
 }
 
+/** 一个模块（含其下大类）的作答统计，给作答记录页第一层卡片。和统计页的 StatsModule 同构 */
+export interface AttemptStatGroup {
+  module: string
+  answered: number
+  correct: number
+  /** 平均每题用时（毫秒），不含超时的；没有有效记录时为 null */
+  avgMs: number | null
+  /** 作答过的大类，作答多的在前 */
+  categories: AttemptStat[]
+}
+
 export interface AttemptPage {
   attempts: AttemptRecord[]
   /** 同样的条件下总共多少条 */
   total: number
   /** 同样的条件下按模块、大类汇总，进页面的第一层统计用 */
-  byModule: AttemptStat[]
+  byModule: AttemptStatGroup[]
+}
+
+/** 作答记录里出现过的年份、地区（题目的出处），统计页和侧栏筛选的选项 */
+export interface AttemptFacets {
+  /** 有作答的年份，新的在前 */
+  years: BankFacet<number>[]
+  /** 有作答的地区，作答多的在前 */
+  regions: BankFacet<string>[]
 }
 
 /** 同一筛选下，某次作答的前一条和后一条（列表页进入题目后沿列表浏览用） */

@@ -259,6 +259,16 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE attempts ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    id: 11,
+    name: 'attempt-scope',
+    // 作答冗余题库里的地区、年份，统计和筛选不必联题库（module/category 同款做法）。
+    // 列不带默认值：旧设备同步来的记录没有这两列也能插入；历史数据由启动时的回填补上。
+    sql: `
+      ALTER TABLE attempts ADD COLUMN region TEXT;
+      ALTER TABLE attempts ADD COLUMN year INTEGER;
+    `,
+  },
 ]
 
 export function migrate(db: DatabaseSync): void {

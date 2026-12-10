@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, Trash2 } from 'lucide-react'
-import type { AttemptPage, AttemptStat, BankInfo, SessionGroup, SessionPage } from '../../shared/types'
+import type { AttemptFacets, AttemptPage, BankInfo, SessionGroup, SessionPage } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import QuestionRow from '../components/QuestionRow'
@@ -34,6 +34,8 @@ function attemptsQuery(f: QuestionFilter, limit: number, offset: number): string
   add('qtypes', f.qtypes)
   add('durations', f.durations)
   add('results', f.results)
+  add('years', f.years.map(String))
+  add('regions', f.regions)
   qs.set('limit', String(limit))
   qs.set('offset', String(offset))
   return qs.toString()
@@ -64,24 +66,6 @@ function Nums({ children }: { children: ReactNode }) {
   return <div className={listStyles.lvCardNums}>{children}</div>
 }
 
-/** 按模块把大类的统计行归成节 */
-function statGroups(byModule: AttemptStat[]): { module: string; total: AttemptStat; cats: AttemptStat[] }[] {
-  const map = new Map<string, { total: AttemptStat; cats: AttemptStat[] }>()
-  for (const s of byModule) {
-    const e = map.get(s.module)
-    if (e) {
-      e.total.answered += s.answered
-      e.total.correct += s.correct
-      e.cats.push(s)
-    } else {
-      map.set(s.module, { total: { ...s, category: '' }, cats: [s] })
-    }
-  }
-  return [...map.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, 'zh'))
-    .map(([module, e]) => ({ module, total: e.total, cats: e.cats.sort((a, b) => b.answered - a.answered || a.category.localeCompare(b.category, 'zh')) }))
-}
-
 /** 作答记录，两层导航：先看按模块和大类汇总的统计，点一块进该块的作答列表 */
 export default function HistoryView() {
   const [, navigate] = useHashPath()
@@ -89,6 +73,8 @@ export default function HistoryView() {
   const drill = route.list ? { module: route.modules[0], category: route.categories[0] } : null
   const [bank, setBank] = useState<BankInfo | null>(null)
   const [page, setPage] = useState<AttemptPage | null>(null)
+  // 作答过的年份、地区（题目出处）：侧栏筛选的选项。从全部作答算，不跟着筛选变
+  const [facets, setFacets] = useState<AttemptFacets | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // 批量删除：删除模式开关、勾选的记录 id 和「确认删除」的两步状态
@@ -128,6 +114,9 @@ export default function HistoryView() {
     api
       .get<{ banks: Record<string, BankInfo> }>('/api/bank')
       .then((r) => setBank(r.banks.xingce ?? null), () => {})
+    api
+      .get<AttemptFacets>('/api/attempts/facets?subject=xingce')
+      .then((r) => setFacets(r), () => {})
   }, [])
   // 统计卡下面的最近题组预览：和首页一样只列几条，完整列表在 #/groups
   useEffect(() => {
@@ -236,7 +225,7 @@ export default function HistoryView() {
       total: flat.length,
     })
   }
-  const stats = statGroups(page?.byModule ?? [])
+  const stats = page?.byModule ?? []
   // 行的回看地址带上筛选：练习页里「下一题」沿这个列表走
   const rowCtx = (() => {
     const qs = new URLSearchParams()
@@ -246,13 +235,15 @@ export default function HistoryView() {
     add('qtypes', filter.qtypes)
     add('durations', filter.durations)
     add('results', filter.results)
+    add('years', filter.years.map(String))
+    add('regions', filter.regions)
     qs.set('from', 'history')
     return qs.toString()
   })()
   const grand = stats.reduce(
     (s, x) => {
-      s.answered += x.total.answered
-      s.correct += x.total.correct
+      s.answered += x.answered
+      s.correct += x.correct
       return s
     },
     { answered: 0, correct: 0 },
@@ -266,7 +257,7 @@ export default function HistoryView() {
       <div className={listStyles.layout}>
         {drill && (
           <aside className={listStyles.sidebar}>
-            <SideFilters bank={bank} value={filter} onChange={setFilter} results />
+            <SideFilters bank={bank} value={filter} onChange={setFilter} results scope={facets} />
           </aside>
         )}
 
@@ -309,15 +300,15 @@ export default function HistoryView() {
                       <Card key={x.module} className={listStyles.lvCard} onOpen={() => drillTo({ module: x.module })}>
                         <div className={listStyles.lvCardHead}>
                           <span className={listStyles.lvCardName}>{x.module}</span>
-                          <span className={listStyles.lvCardGo}>{x.total.answered} 次列表 →</span>
+                          <span className={listStyles.lvCardGo}>{x.answered} 次列表 →</span>
                         </div>
                         <Nums>
-                          <span className="num">{x.total.answered}</span> 次 · 答对 <span className="num">{x.total.correct}</span> · 正确率{' '}
-                          <span className="num">{formatPercent(x.total.correct, x.total.answered)}</span> · 平均用时 {avgText(x.total.avgMs)}
+                          <span className="num">{x.answered}</span> 次 · 答对 <span className="num">{x.correct}</span> · 正确率{' '}
+                          <span className="num">{formatPercent(x.correct, x.answered)}</span> · 平均用时 {avgText(x.avgMs)}
                         </Nums>
-                        {x.cats.length > 1 && (
+                        {x.categories.length > 1 && (
                           <div className={listStyles.lvCats}>
-                            {x.cats.map((c) => (
+                            {x.categories.map((c) => (
                               <button
                                 key={c.category}
                                 type="button"

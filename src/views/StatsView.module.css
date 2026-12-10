@@ -25,6 +25,24 @@
   margin: 0;
 }
 
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 24px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.filterLabel {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
 .error {
   padding: 10px 14px;
   border-left: 2px solid var(--bad);

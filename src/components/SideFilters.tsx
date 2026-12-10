@@ -1,6 +1,6 @@
 import Cells from './Cells'
 import { DURATIONS } from '../../shared/duration'
-import type { BankInfo } from '../../shared/types'
+import type { AttemptFacets, BankInfo } from '../../shared/types'
 import { ALL, facet, shown, type QuestionFilter } from '../lib/filters'
 import { formatCount } from '../lib/format'
 import styles from './QuestionList.module.css'
@@ -14,17 +14,20 @@ const RESULTS = [
   { value: 'timeout', label: '超时' },
 ]
 
-/** 侧栏里的筛选：模块、大类、解题时长（结果只在作答记录页给）。「不限」的用法和首页一样 */
+/** 侧栏里的筛选：模块、大类、解题时长（结果只在作答记录页给，年份/地区跟着 facets 给）。「不限」的用法和首页一样 */
 export default function SideFilters({
   bank,
   value,
   onChange,
   results = false,
+  scope,
 }: {
   bank: BankInfo | null
   value: QuestionFilter
   onChange: (next: QuestionFilter) => void
   results?: boolean
+  /** 作答过的年份、地区（attemptFacets），不传就不出这两组筛选项 */
+  scope?: AttemptFacets | null
 }) {
   const categories = bank?.modules.filter((m) => value.modules.includes(m.module)).flatMap((m) => m.categories) ?? []
 
@@ -110,6 +113,44 @@ export default function SideFilters({
             value={shown(value.results)}
             onChange={(next) => onChange({ ...value, results: facet(value.results)(next) })}
             options={[{ value: ALL, label: '不限' }, ...RESULTS]}
+          />
+        </div>
+      )}
+      {scope && scope.years.length > 0 && (
+        <div>
+          <span className={styles.sideLabel}>年份</span>
+          <Cells
+            multi
+            grid
+            min={104}
+            label="年份"
+            value={shown(value.years.map(String))}
+            onChange={(next) => onChange({ ...value, years: facet(value.years.map(String))(next).map(Number) })}
+            options={[
+              { value: ALL, label: '不限' },
+              ...scope.years.map((y) => ({
+                value: String(y.value),
+                label: <span className="num">{y.value}</span>,
+                hint: formatCount(y.count),
+              })),
+            ]}
+          />
+        </div>
+      )}
+      {scope && scope.regions.length > 0 && (
+        <div>
+          <span className={styles.sideLabel}>地区</span>
+          <Cells
+            multi
+            grid
+            min={104}
+            label="地区"
+            value={shown(value.regions)}
+            onChange={(next) => onChange({ ...value, regions: facet(value.regions)(next) })}
+            options={[
+              { value: ALL, label: '不限' },
+              ...scope.regions.map((r) => ({ value: r.value, label: r.value, hint: formatCount(r.count) })),
+            ]}
           />
         </div>
       )}

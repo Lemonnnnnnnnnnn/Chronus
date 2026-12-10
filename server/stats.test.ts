@@ -26,13 +26,15 @@ function fixture() {
     ts: number,
     timedOut = false,
     sessionId = 's1',
+    region: string | null = null,
+    year: number | null = null,
   ) => {
     const id = `a${++n}`
     const subject = sessionId === 's1' ? 'xingce' : 'shenlun'
     db.prepare(
-      `INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, result, time_ms, timed_out, answered_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, sessionId, `q-${sessionId}-${id}`, n, subject, module, category, result, seconds * 1000, timedOut ? 1 : 0, ts, ts)
+      `INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, result, time_ms, timed_out, answered_at, updated_at, region, year)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, sessionId, `q-${sessionId}-${id}`, n, subject, module, category, result, seconds * 1000, timedOut ? 1 : 0, ts, ts, region, year)
   }
   return { db, attempt }
 }
@@ -172,5 +174,47 @@ test('最耗时的题按用时从长到短，最多列十条；没有任何记�
   )
   // 做过的题按题目去重：超时的那道也算做过
   assert.equal(s.modules[0]?.seen, SLOW_LIMIT + 3)
+  db.close()
+})
+
+test('按年份、地区筛选：趋势和明细跟着收窄，连续天数仍按全部记录算', () => {
+  const { db, attempt } = fixture()
+  attempt('判断推理', '逻辑判断', 'correct', 40, at(1, 9), false, 's1', '江苏', 2023)
+  attempt('判断推理', '逻辑判断', 'wrong', 60, at(2, 9), false, 's1', '江苏', 2024)
+  attempt('资料分析', '增长', 'correct', 90, at(3, 9), false, 's1', '国考', 2024)
+
+  const byYear = computeStats(db, {}, { subject: 'xingce', days: 7, now: at(3, 12), years: [2024] })
+  assert.equal(byYear.answered, 2)
+  assert.equal(byYear.correct, 1)
+  // 趋势跟着收窄：2023 那天的不画进来
+  assert.deepEqual(byYear.series.slice(-3).map((d) => d.answered), [0, 1, 1])
+  assert.equal(byYear.modules.find((m) => m.module === '判断推理')?.answered, 1)
+
+  const byRegion = computeStats(db, {}, { subject: 'xingce', days: 7, now: at(3, 12), regions: ['国考'] })
+  assert.equal(byRegion.answered, 1)
+  assert.equal(byRegion.avgMs, 90000)
+
+  // 几组筛选是「且」：2024 年的江苏只剩第二天那条
+  const both = computeStats(db, {}, { subject: 'xingce', days: 7, now: at(3, 12), years: [2024], regions: ['江苏'] })
+  assert.equal(both.answered, 1)
+  assert.equal(both.avgMs, 60000)
+
+  // 连续做题天数不受筛选影响，仍按全部记录算
+  assert.equal(byRegion.streak, 3)
+  // 没有筛选时一切照旧
+  assert.equal(computeStats(db, {}, { subject: 'xingce', days: 7, now: at(3, 12) }).answered, 3)
+  db.close()
+})
+
+test('慢题清单跟着年份、地区筛选走', () => {
+  const { db, attempt } = fixture()
+  attempt('判断推理', '逻辑判断', 'wrong', 130, at(2, 9), false, 's1', '江苏', 2023)
+  attempt('资料分析', '增长', 'wrong', 90, at(3, 9), false, 's1', '国考', 2024)
+
+  const s = computeStats(db, {}, { subject: 'xingce', days: 7, now: at(3, 12), regions: ['江苏'] })
+  assert.deepEqual(
+    s.slow.map((x) => [x.module, x.timeMs]),
+    [['判断推理', 130000]],
+  )
   db.close()
 })

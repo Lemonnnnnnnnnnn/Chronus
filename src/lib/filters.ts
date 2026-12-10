@@ -25,9 +25,13 @@ export interface QuestionFilter {
   /** 解题时长的档位，见 shared/duration.ts */
   durations: string[]
   results: string[]
+  /** 题目出处的年份（作答记录页用）；空数组 = 不限 */
+  years: number[]
+  /** 题目出处的地区；空数组 = 不限 */
+  regions: string[]
 }
 
-export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], qtypes: ['single'], durations: [], results: [] }
+export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], qtypes: ['single'], durations: [], results: [], years: [], regions: [] }
 
 /**
  * 侧栏筛选的缓存：应用运行期间记得每个页面（wrong / starred / history）筛过什么——

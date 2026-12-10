@@ -4,6 +4,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
 import { Bank } from './bank'
+import { backfillAttemptScope } from './backfill'
 import { openAppDb } from './db'
 import { ImageStore, isImageName } from './images'
 import { createApi } from './routes'
@@ -74,6 +75,8 @@ export function createApp(opts: CreateAppOptions): ChronusApp {
     subjects.map((s) => [s, new Bank(path.join(dataDir, 'bank', s, `${s}.db`), s)]),
   ) as Record<Subject, Bank>
   for (const b of Object.values(banks)) b.load()
+  // 历史作答补上地区、年份（迁移 11 加的列）。幂等，题库没装时跳过；装好后 service.ts 会再触发
+  backfillAttemptScope(db, banks)
   // 题库图片：导入脚本解出来的 img/ 目录，或者从私有仓库下载的图片包
   const images = Object.fromEntries(
     subjects.map((s) => [s, new ImageStore(path.join(dataDir, 'bank', s), s)]),

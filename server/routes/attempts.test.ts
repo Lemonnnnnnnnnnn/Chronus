@@ -16,6 +16,8 @@ const ANSWER_ROW = {
   fastest: null,
   pitfalls: null,
   mother: null,
+  region: '江苏',
+  year: 2023,
 }
 
 function setup(db: DatabaseSync) {
@@ -41,6 +43,41 @@ function setup(db: DatabaseSync) {
 
 const put = (app: Hono, body: unknown) =>
   app.request('/attempts', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+const post = (app: Hono, body: unknown) =>
+  app.request('/attempts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+test('提交作答：题库里的地区、年份冗余进作答，统计和筛选不必联题库', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const { app } = setup(db)
+
+  const res = await post(app, { sessionId: 's1', qid: 'q3', chosen: 'B', timeMs: 1500 })
+  assert.equal(res.status, 201)
+  const stored = db.prepare('SELECT result, region, year FROM attempts WHERE qid = ?').get('q3') as {
+    result: string
+    region: string | null
+    year: number | null
+  }
+  assert.equal(stored.result, 'correct')
+  assert.deepEqual([stored.region, stored.year], ['江苏', 2023])
+})
+
+test('作答记录筛选带年份、地区参数', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const { app } = setup(db)
+  db.exec("UPDATE attempts SET region = '江苏', year = 2023 WHERE id = 'a1'")
+
+  const res = await app.request('/attempts?years=2023&regions=国考')
+  assert.equal(res.status, 200)
+  const page = (await res.json()) as { total: number }
+  // 年份和地区是「且」：a1 是江苏不是国考
+  assert.equal(page.total, 0)
+
+  const ok = await app.request('/attempts?years=2023&regions=江苏')
+  assert.equal(((await ok.json()) as { total: number }).total, 1)
+})
 
 test('修改已答题的选择：对错重算，第一次的用时保留，超时标记清掉', async () => {
   using db = new DatabaseSync(':memory:')

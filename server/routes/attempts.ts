@@ -1,11 +1,11 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { row } from '../db'
-import { attemptNeighbors, deleteAttempts, listAttempts } from '../history'
+import { attemptFacets, attemptNeighbors, deleteAttempts, listAttempts } from '../history'
 import { newId } from '../ids'
 import { revealQuestion } from '../reveal'
 import { durationIds } from '../../shared/duration'
-import type { AttemptFilter, AttemptOutcome, AttemptPage, AttemptResult, QType } from '../../shared/types'
+import type { AttemptFilter, AttemptOutcome, AttemptPage, AttemptResult, QType, Subject } from '../../shared/types'
 import type { ApiDeps } from './index'
 import { findQuestion } from './questions'
 import { getSession, toSession, type QuestionInSession } from '../sessionStore'
@@ -32,9 +32,13 @@ const List = z.object({
   qtypes: z.array(z.enum(['single', 'multi', 'judge'])).optional(),
   durations: z.array(z.enum(durationIds)).optional(),
   results: z.array(z.enum(['correct', 'wrong', 'timeout'])).optional(),
+  years: z.array(z.coerce.number().int()).optional(),
+  regions: z.array(z.string()).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 })
+
+const Subject = z.enum(['xingce', 'shenlun'])
 
 /** 列表页进入题目后沿列表浏览：同筛选下某次作答的前一条和后一条 */
 const Neighbors = List.extend({
@@ -67,6 +71,8 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       qtypes: c.req.queries('qtypes'),
       durations: c.req.queries('durations'),
       results: c.req.queries('results'),
+      years: c.req.queries('years'),
+      regions: c.req.queries('regions'),
       session: c.req.query('session'),
       seq: c.req.query('seq'),
     })
@@ -84,6 +90,13 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     return c.json({ deleted })
   })
 
+  // GET /attempts/facets —— 作答过的年份、地区，给统计页和侧栏筛选当选项
+  api.get('/attempts/facets', (c) => {
+    const parsed = Subject.safeParse(c.req.query('subject') ?? 'xingce')
+    if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
+    return c.json(attemptFacets(deps.db, parsed.data))
+  })
+
   api.get('/attempts', (c) => {
     const parsed = List.safeParse({
       modules: c.req.queries('modules'),
@@ -91,6 +104,8 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       qtypes: c.req.queries('qtypes'),
       durations: c.req.queries('durations'),
       results: c.req.queries('results'),
+      years: c.req.queries('years'),
+      regions: c.req.queries('regions'),
       limit: c.req.query('limit') ?? 50,
       offset: c.req.query('offset') ?? 0,
     })
@@ -131,7 +146,9 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
 
     const reveal = revealQuestion(deps.banks, body.qid)
     if (!reveal) return c.json({ error: 'question_missing' }, 409)
-    const qtype = (q.qtype ?? findQuestion(deps, body.qid)?.qtype ?? 'single') as QType
+    // 地区、年份也从题库冗余过来（module/category 同款），统计和筛选不必联题库
+    const bankQ = findQuestion(deps, body.qid)
+    const qtype = (q.qtype ?? bankQ?.qtype ?? 'single') as QType
 
     const timedOut = body.timedOut ?? false
     const chosen = normalizeChosen(body.chosen)
@@ -156,8 +173,8 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const now = Date.now()
     db.prepare(
       `INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, kind, qtype, chosen, answer,
-                             result, time_ms, timed_out, answered_at, updated_at, ephemeral)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'choice', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             result, time_ms, timed_out, answered_at, updated_at, ephemeral, region, year)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'choice', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       newId(),
       body.sessionId,
@@ -175,6 +192,8 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       now,
       now,
       session.ephemeral,
+      bankQ?.region ?? null,
+      bankQ?.year ?? null,
     )
 
     // 这组的题全部答完：会话结束

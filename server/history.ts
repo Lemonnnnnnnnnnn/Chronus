@@ -1,7 +1,19 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from './db'
+import { MODULE_ORDER } from './bankinfo'
+import { add, finish, newBucket, type AttemptLike, type Bucket } from './buckets'
 import { DURATIONS } from '../shared/duration'
-import type { AttemptFilter, AttemptPage, AttemptRecord, AttemptStat, AttemptResult, QType } from '../shared/types'
+import type {
+  AttemptFacets,
+  AttemptFilter,
+  AttemptPage,
+  AttemptRecord,
+  AttemptStat,
+  AttemptStatGroup,
+  AttemptResult,
+  QType,
+  Subject,
+} from '../shared/types'
 
 /** 作答记录：按条件列出做过的题，回看时能直接跳到那一次作答。 */
 
@@ -100,6 +112,8 @@ function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[]
   inList('a.category', f.categories)
   inList("COALESCE(a.qtype, 'single')", f.qtypes)
   inList('a.result', f.results)
+  inList('a.year', f.years)
+  inList('a.region', f.regions)
   if (f.durations?.length) {
     const ranges = DURATIONS.filter((d) => f.durations!.includes(d.id))
     where.push(`(${ranges.map(() => '(a.time_ms >= ? AND a.time_ms < ?)').join(' OR ')})`)
@@ -125,20 +139,64 @@ export function listAttempts(db: DatabaseSync, f: AttemptFilter): AttemptPage {
   return { attempts, total, byModule: attemptStats(db, f) }
 }
 
-/** 同一条件下按模块、大类汇总的作答（正确率、平均用时），给列表页的统计层 */
-export function attemptStats(db: DatabaseSync, f: AttemptFilter): AttemptStat[] {
+/** 同一条件下按模块、大类汇总的作答（正确率、平均用时），给列表页的统计层。
+ *  分桶口径与统计页共用 server/buckets.ts；模块按卷面顺序排，大类作答多的在前 */
+export function attemptStats(db: DatabaseSync, f: AttemptFilter): AttemptStatGroup[] {
   const { sql, args } = filterWhere(f)
-  return rows<{ module: string; category: string; answered: number; correct: number; ms: number; timed: number }>(
+  const byModule = new Map<string, { m: Bucket; c: Map<string, Bucket> }>()
+  for (const r of rows<{ module: string | null; category: string | null } & AttemptLike>(
     db,
-    `SELECT COALESCE(a.module, '') AS module, COALESCE(a.category, '') AS category,
-            COUNT(*) AS answered, SUM(a.result = 'correct') AS correct,
-            SUM(CASE WHEN a.timed_out = 0 AND a.time_ms > 0 THEN a.time_ms ELSE 0 END) AS ms,
-            SUM(a.timed_out = 0 AND a.time_ms > 0) AS timed
-       ${FROM} WHERE ${sql} GROUP BY 1, 2`,
+    `SELECT a.module, a.category, a.result, a.time_ms, a.timed_out ${FROM} WHERE ${sql}`,
     ...args,
-  )
-    .map((r) => ({ module: r.module, category: r.category, answered: r.answered, correct: r.correct, avgMs: r.timed ? Math.round(r.ms / r.timed) : null }))
-    .sort((a, b) => b.answered - a.answered || a.module.localeCompare(b.module, 'zh') || a.category.localeCompare(b.category, 'zh'))
+  )) {
+    const moduleName = r.module ?? ''
+    const entry = byModule.get(moduleName) ?? { m: newBucket(), c: new Map<string, Bucket>() }
+    add(entry.m, r)
+    const categoryName = r.category ?? ''
+    const cat = entry.c.get(categoryName) ?? newBucket()
+    add(cat, r)
+    entry.c.set(categoryName, cat)
+    byModule.set(moduleName, entry)
+  }
+  const rank = (m: string): number => {
+    const i = MODULE_ORDER.indexOf(m)
+    return i < 0 ? MODULE_ORDER.length : i
+  }
+  return [...byModule.entries()]
+    .map(([module, e]) => ({
+      module,
+      ...finish(e.m),
+      categories: [...e.c.entries()]
+        .map(([category, b]) => ({ module, category, ...finish(b) }))
+        .sort((a, b) => b.answered - a.answered || a.category.localeCompare(b.category, 'zh')),
+    }))
+    .sort((a, b) => rank(a.module) - rank(b.module) || a.module.localeCompare(b.module, 'zh'))
+}
+
+/** 作答过的年份、地区（题目出处，按作答次数算）：统计页和侧栏筛选的选项。
+ *  选项永远从全部作答算，不跟着筛选变，不然筛到 2023 年就看不到 2024 年的选项了 */
+export function attemptFacets(db: DatabaseSync, subject: Subject): AttemptFacets {
+  const live = 'a.deleted = 0 AND s.deleted = 0 AND a.ephemeral = 0 AND a.subject = ?'
+  // rows 返回的是 null 原型对象，这里平一下，保证给出去的是普通对象
+  const plain = <T>(list: T[]): T[] => list.map((r) => ({ ...r }))
+  return {
+    years: plain(
+      rows<{ value: number; count: number }>(
+        db,
+        `SELECT a.year AS value, COUNT(*) AS count ${FROM}
+          WHERE ${live} AND a.year IS NOT NULL GROUP BY a.year ORDER BY a.year DESC`,
+        subject,
+      ),
+    ),
+    regions: plain(
+      rows<{ value: string; count: number }>(
+        db,
+        `SELECT a.region AS value, COUNT(*) AS count ${FROM}
+          WHERE ${live} AND a.region IS NOT NULL GROUP BY a.region ORDER BY count DESC, value`,
+        subject,
+      ),
+    ),
+  }
 }
 
 /**

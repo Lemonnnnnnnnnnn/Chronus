@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { backfillAttemptScope } from '../backfill'
 import type { Bank } from '../bank'
 import type { ImageStore } from '../images'
 import type { SecretStore } from '../secrets'
@@ -169,6 +170,8 @@ export class SyncService {
       },
       reload: () => {
         bank.load()
+        // 新装的题库可能有启动回填时查不到的题：再补一遍
+        backfillAttemptScope(this.opts.db, this.opts.banks)
       },
     }).then(
       () => {

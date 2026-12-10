@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import type { QuestionPublic, Stats, StatsDay } from '../../shared/types'
+import type { AttemptFacets, QuestionPublic, Stats, StatsDay } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
+import { ALL, facet, shown } from '../lib/filters'
 import { formatCount, formatDate, formatDuration, formatPercent } from '../lib/format'
 import { useHashPath } from '../lib/router'
 import styles from './StatsView.module.css'
@@ -32,6 +33,9 @@ const stemCache = new Map<string, string>()
 export default function StatsView() {
   const [, navigate] = useHashPath()
   const [days, setDays] = useState('30')
+  // 年份、地区筛选（题目出处）；空数组 = 不限。选项从全部作答算，不跟着筛选变
+  const [scope, setScope] = useState<{ years: number[]; regions: string[] }>({ years: [], regions: [] })
+  const [facets, setFacets] = useState<AttemptFacets | null>(null)
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hover, setHover] = useState<number | null>(null)
@@ -40,12 +44,25 @@ export default function StatsView() {
   const cache = useMemo(() => new Map<string, Stats>(), [])
 
   useEffect(() => {
+    api
+      .get<AttemptFacets>('/api/attempts/facets?subject=xingce')
+      .then((r) => setFacets(r), () => {})
+  }, [])
+
+  const query = useMemo(() => {
+    const qs = new URLSearchParams({ days })
+    for (const y of scope.years) qs.append('years', String(y))
+    for (const r of scope.regions) qs.append('regions', r)
+    return qs.toString()
+  }, [days, scope])
+
+  useEffect(() => {
     let cancelled = false
     setError(null)
-    api.get<Stats>(`/api/stats?days=${days}`).then(
+    api.get<Stats>(`/api/stats?${query}`).then(
       (s) => {
         if (cancelled) return
-        cache.set(days, s)
+        cache.set(query, s)
         setStats(s)
         setHover(null)
       },
@@ -56,7 +73,7 @@ export default function StatsView() {
     return () => {
       cancelled = true
     }
-  }, [days, cache])
+  }, [query, cache])
 
   // 「最耗时的题」每条取一行题干，方便认出是哪道题
   useEffect(() => {
@@ -91,6 +108,45 @@ export default function StatsView() {
           <h1 className="label">统计</h1>
           <Cells min={84} label="统计范围" value={[days]} onChange={([d]) => setDays(d ?? '30')} options={PERIODS} />
         </div>
+
+        {facets && (facets.years.length > 0 || facets.regions.length > 0) && (
+          <section className={styles.filters} aria-label="按年份和地区筛选">
+            <div>
+              <span className={styles.filterLabel}>年份</span>
+              <Cells
+                multi
+                grid
+                min={104}
+                label="年份"
+                value={shown(scope.years.map(String))}
+                onChange={(next) => setScope((s) => ({ ...s, years: facet(s.years.map(String))(next).map(Number) }))}
+                options={[
+                  { value: ALL, label: '不限' },
+                  ...facets.years.map((y) => ({
+                    value: String(y.value),
+                    label: <span className="num">{y.value}</span>,
+                    hint: formatCount(y.count),
+                  })),
+                ]}
+              />
+            </div>
+            <div>
+              <span className={styles.filterLabel}>地区</span>
+              <Cells
+                multi
+                grid
+                min={124}
+                label="地区"
+                value={shown(scope.regions)}
+                onChange={(next) => setScope((s) => ({ ...s, regions: facet(s.regions)(next) }))}
+                options={[
+                  { value: ALL, label: '不限' },
+                  ...facets.regions.map((r) => ({ value: r.value, label: r.value, hint: formatCount(r.count) })),
+                ]}
+              />
+            </div>
+          </section>
+        )}
 
         {error && (
           <p className={styles.error} role="alert">

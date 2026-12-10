@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { openAppDb } from './db'
-import { attemptsById, listAttempts } from './history'
+import { attemptFacets, attemptsById, listAttempts } from './history'
 
 /**
  * 作答记录。s1 是本机创建的会话（有题目清单）：
@@ -127,5 +127,62 @@ test('按记录 id 取作答，不存在的 id 不占位', () => {
   assert.deepEqual([...found.keys()], ['a-q1', 'a-q6'])
   assert.equal(found.get('a-q1')?.timeMs, 20_000)
   assert.equal(attemptsById(db, []).size, 0)
+  db.close()
+})
+
+test('按年份、地区筛选；统计按模块分组、模块按卷面顺序', () => {
+  const { db } = fixture()
+  db.prepare("UPDATE attempts SET region = '江苏', year = 2023 WHERE id IN ('a-q1', 'a-q2')").run()
+  db.prepare("UPDATE attempts SET region = '国考', year = 2024 WHERE id = 'a-q3'").run()
+
+  const f = (x: Filter) => page(listAttempts(db, { limit: 50, offset: 0, ...x }).attempts)
+  assert.deepEqual(f({ years: [2023] }), ['s1/q2', 's1/q1'])
+  assert.deepEqual(f({ regions: ['国考'] }), ['s1/q3'])
+  // 几组筛选是「且」
+  assert.deepEqual(f({ years: [2023], regions: ['国考'] }), [])
+  // 没有地区年份信息的记录只在「不限」下出现
+  assert.deepEqual(f({ years: [2024] }).length, 1)
+
+  // 统计跟着筛选走；模块合计把大类加总，模块按卷面顺序排
+  const r = listAttempts(db, { limit: 50, offset: 0, years: [2023] })
+  assert.deepEqual(r.byModule, [
+    {
+      module: '资料分析',
+      answered: 2,
+      correct: 1,
+      avgMs: 47500,
+      categories: [{ module: '资料分析', category: '增长', answered: 2, correct: 1, avgMs: 47500 }],
+    },
+  ])
+  const full = listAttempts(db, { limit: 50, offset: 0 })
+  assert.deepEqual(full.byModule.map((g) => g.module), ['常识判断', '判断推理', '资料分析'])
+  // 模块合计把大类加总；大类作答数打平时按拼音序
+  const tuili = full.byModule.find((g) => g.module === '判断推理')
+  // 超时的不进平均用时：定义判断只有超时一条，avg 是逻辑判断的 130 秒和 30 秒
+  assert.deepEqual(tuili?.answered, 4)
+  assert.deepEqual(tuili?.categories.map((c) => [c.category, c.answered, c.avgMs]), [
+    ['定义判断', 2, 90000],
+    ['逻辑判断', 2, 80000],
+  ])
+  db.close()
+})
+
+test('attemptFacets：作答过的年份、地区及各自的作答次数', () => {
+  const { db } = fixture()
+  db.prepare("UPDATE attempts SET region = '江苏', year = 2023 WHERE id IN ('a-q1', 'a-q2', 'a-q3')").run()
+  db.prepare("UPDATE attempts SET region = '国考', year = 2024 WHERE id IN ('a-q4', 'a-q5')").run()
+
+  assert.deepEqual(attemptFacets(db, 'xingce'), {
+    years: [
+      { value: 2024, count: 2 },
+      { value: 2023, count: 3 },
+    ],
+    regions: [
+      { value: '江苏', count: 3 },
+      { value: '国考', count: 2 },
+    ],
+  })
+  // 申论没有记录
+  assert.deepEqual(attemptFacets(db, 'shenlun'), { years: [], regions: [] })
   db.close()
 })

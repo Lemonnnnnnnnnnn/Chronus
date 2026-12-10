@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { rows } from './db'
 import { MODULE_ORDER } from './bankinfo'
+import { add, finish, newBucket, type AttemptLike, type Bucket } from './buckets'
 import type {
   AttemptResult,
   Overview,
   SlowAttempt,
-  StatBucket,
   Stats,
   StatsDay,
   StatsModule,
@@ -47,57 +47,6 @@ function addDays(ts: number, n: number): number {
   return d.getTime()
 }
 
-interface AttemptLike {
-  result: string
-  time_ms: number
-  timed_out: number
-}
-
-interface Bucket {
-  answered: number
-  correct: number
-  /** 有效用时（不含超时）的合计和条数 */
-  ms: number
-  timed: number
-  /** 实际花掉的时间合计，含超时 */
-  spent: number
-}
-
-const newBucket = (): Bucket => ({ answered: 0, correct: 0, ms: 0, timed: 0, spent: 0 })
-
-function add(b: Bucket, r: AttemptLike): void {
-  b.answered++
-  b.spent += r.time_ms
-  if (r.result === 'correct') b.correct++
-  // 超时的题用时就是限时本身，不代表做题快慢，不进平均用时
-  if (!r.timed_out && r.time_ms > 0) {
-    b.ms += r.time_ms
-    b.timed++
-  }
-}
-
-const finish = (b: Bucket): StatBucket => ({
-  answered: b.answered,
-  correct: b.correct,
-  avgMs: b.timed ? Math.round(b.ms / b.timed) : null,
-})
-
-/** 全部历史里每一天的作答，按本地日期归档 */
-function perDayTotals(db: DatabaseSync, subject: Subject): Map<string, Bucket> {
-  const days = new Map<string, Bucket>()
-  for (const r of rows<AttemptLike & { answered_at: number }>(
-    db,
-    `SELECT result, time_ms, timed_out, answered_at FROM attempts WHERE ${LIVE}`,
-    subject,
-  )) {
-    const key = dayKey(r.answered_at)
-    const b = days.get(key) ?? newBucket()
-    add(b, r)
-    days.set(key, b)
-  }
-  return days
-}
-
 /** 从今天往前数连续有做题记录的天数；今天还没做题时从昨天起算 */
 function streakOf(perDay: Map<string, Bucket>, now: number): number {
   let cursor = startOfDay(now)
@@ -135,17 +84,52 @@ interface AttemptRow extends AttemptLike {
   answered_at: number
 }
 
+/** 全部历史里每一天的作答，按本地日期归档。extraWhere/extraArgs 给年份、地区筛选用 */
+function perDayTotals(
+  db: DatabaseSync,
+  subject: Subject,
+  extraWhere = '',
+  extraArgs: (string | number)[] = [],
+): Map<string, Bucket> {
+  const days = new Map<string, Bucket>()
+  for (const r of rows<AttemptLike & { answered_at: number }>(
+    db,
+    `SELECT result, time_ms, timed_out, answered_at FROM attempts WHERE ${LIVE}${extraWhere}`,
+    subject,
+    ...extraArgs,
+  )) {
+    const key = dayKey(r.answered_at)
+    const b = days.get(key) ?? newBucket()
+    add(b, r)
+    days.set(key, b)
+  }
+  return days
+}
+
 /**
- * 统计。days 是范围天数（0 = 全部）。
+ * 统计。days 是范围天数（0 = 全部）；years/regions 按题目出处收窄（与 days 是「且」）。
  * bankTotals 是题库里各模块的题数，用来算「已经刷过百分之多少」；题库里有、范围内没做过的模块也会列出。
  */
 export function computeStats(
   db: DatabaseSync,
   bankTotals: Record<string, number>,
-  opts: { subject: Subject; days: number; now: number },
+  opts: { subject: Subject; days: number; now: number; years?: number[]; regions?: string[] },
 ): Stats {
   const today = startOfDay(opts.now)
-  const perDay = perDayTotals(db, opts.subject)
+  const perDayAll = perDayTotals(db, opts.subject)
+
+  // 年份、地区筛选：趋势和下面的明细都跟着收窄；连续天数仍按全部记录算（卡片上的副标题也是这么说的）
+  const scopeWhere: string[] = []
+  const scopeArgs: (string | number)[] = []
+  const inList = (column: string, values: (string | number)[] | undefined): void => {
+    if (!values?.length) return
+    scopeWhere.push(` AND ${column} IN (${values.map(() => '?').join(',')})`)
+    scopeArgs.push(...values)
+  }
+  inList('year', opts.years)
+  inList('region', opts.regions)
+  const scope = scopeWhere.join('')
+  const perDay = scope ? perDayTotals(db, opts.subject, scope, scopeArgs) : perDayAll
 
   // 趋势的起点：按天数取就从 n 天前起；「全部」从第一条记录起，但至少画七天、最多画一年
   let first = dayKey(today)
@@ -168,6 +152,8 @@ export function computeStats(
     where += ' AND answered_at >= ?'
     args.push(since)
   }
+  where += scope
+  args.push(...scopeArgs)
 
   const all = newBucket()
   const byModule = new Map<string, { m: Bucket; c: Map<string, Bucket> }>()
@@ -188,6 +174,7 @@ export function computeStats(
     byModule.set(moduleName, entry)
   }
 
+  // 已刷过多少题（按题目去重）不跟筛选走：它衡量的是「题库刷了多少」，不是范围内做了多少
   const seen = new Map<string, number>()
   for (const r of rows<{ module: string | null; n: number }>(
     db,
@@ -244,7 +231,7 @@ export function computeStats(
     answered: all.answered,
     correct: all.correct,
     avgMs: finish(all).avgMs,
-    streak: streakOf(perDay, opts.now),
+    streak: streakOf(perDayAll, opts.now),
     series,
     modules,
     slow,
