@@ -9,8 +9,9 @@ import type { SessionMode } from '../shared/types'
  *   - source = 'wrong' / 'starred' 时只出对应集合里的题（错题本、收藏页里按模块、大类重做）
  *   - 资料分析这类带材料的题按「材料」成组，同组连着出现、保持原顺序；组不拆开——
  *     一组里只要有一道题在练习池里，整组都出
- *   - 先决定出几个材料组，再用单题把题量补准。材料组按题量占比分位置，
- *     混合模式下长期看各模块比例稳定；范围里几乎全是材料组时直接凑整数组
+ *   - 组卷时材料组优先、散题垫底：先挑组（优先找题数之和恰好凑满题量的组合，
+ *     凑不出再装到最接近），剩下的空位最后才用散题补；同一层里散题排在所有组的后面，
+ *     不插在两个组之间
  *   - 没做过的先装；装不满才用收藏/错题里做过的
  */
 export interface PickParams extends ScopeParams {
@@ -80,65 +81,78 @@ export function shuffle<T>(items: T[]): T[] {
 }
 
 /**
- * 从候选的材料组里挑不超过 k 组，总题数不超过 need。
- * 顺序是随机的；放不下的组试着置换掉已选的最后一组，让剩下的空位尽量少。
+ * 从候选的材料组里挑组装进 need 个位置：
+ *   - 优先找题数之和恰好等于 need 的组合，把 10/15/20 这类整题量精确对上；
+ *     凑不出精确值时取「不超过 need 的最大可达和」，空位留给散题补（最优适配）。
+ *   - 同尺寸均匀组合（10 = 5+5、15 = 5+5+5、20 = 4×5……）最可预期，优先尝试：
+ *     只要某个尺寸能整除 need 且组数够，就用该尺寸凑满，具体挑哪几组随机。
+ *   - 均匀组合凑不出时，打乱候选、沿子集和可行性表走（能放就放），
+ *     走到哪种组合、落在哪几组由打乱顺序决定，同一层多次组卷结果有变化。
+ *
+ * 候选最多几百组、need 一般不超过几十：可行性表是 O(组数 × need)，开销可忽略。
  */
-function chooseGroups(candidates: Unit[], k: number, need: number): Unit[] {
-  const chosen: Unit[] = []
-  let total = 0
-  for (const [i, g] of candidates.entries()) {
-    if (total + g.qids.length <= need) {
-      if (chosen.length >= k) continue
-      chosen.push(g)
-      total += g.qids.length
-    } else if (chosen.length) {
-      const last = chosen[chosen.length - 1]!
-      const after = total - last.qids.length + g.qids.length
-      // 置换后仍放得下、且比原来更接近 need
-      if (after <= need && after > total) {
-        chosen[chosen.length - 1] = g
-        total = after
-      }
+function chooseGroups(candidates: Unit[], need: number): Unit[] {
+  if (need <= 0 || candidates.length === 0) return []
+
+  const bySize = new Map<number, Unit[]>()
+  for (const g of candidates) {
+    const list = bySize.get(g.qids.length)
+    if (list) list.push(g)
+    else bySize.set(g.qids.length, [g])
+  }
+  // 组数多的尺寸优先：题目池里最常见的材料长度最该被用上
+  const sizes = [...bySize.keys()].sort((a, b) => bySize.get(b)!.length - bySize.get(a)!.length)
+  for (const s of sizes) {
+    const available = bySize.get(s)!.length
+    if (need % s === 0 && need / s <= available) {
+      return shuffle([...bySize.get(s)!]).slice(0, need / s)
     }
-    // 前面若干组之后的只作为置换候选，不必全部看一遍
-    if (i >= k + 4) break
+  }
+
+  // 均匀组合凑不出：后缀可行性表 can[i][s] 表示 order[i..] 能否恰好凑出 s
+  const order = shuffle([...candidates])
+  const n = order.length
+  const can: boolean[][] = Array.from({ length: n + 1 }, () => new Array<boolean>(need + 1).fill(false))
+  can[n]![0] = true
+  for (let i = n - 1; i >= 0; i--) {
+    const s = order[i]!.qids.length
+    const prev = can[i + 1]!
+    const cur = can[i]!
+    for (let sum = 0; sum <= need; sum++) {
+      cur[sum] = s <= sum ? prev[sum]! || prev[sum - s]! : prev[sum]!
+    }
+  }
+  // 目标和：能精确凑出 need 最好，否则取最接近的（空位最少）
+  let target = need
+  while (target > 0 && !can[0]![target]) target--
+  if (target === 0) return []
+
+  // 沿表走：能放就放（可行性表保证放完仍凑得出来）；先遇到哪组由打乱顺序决定
+  const chosen: Unit[] = []
+  let rest = target
+  for (let i = 0; i < n && rest > 0; i++) {
+    const s = order[i]!.qids.length
+    if (s <= rest && can[i + 1]![rest - s]) {
+      chosen.push(order[i]!)
+      rest -= s
+    }
   }
   return chosen
 }
 
-/** 在一层候选（都是没做过的，或都是做过的）里装满 need 个位置 */
+/**
+ * 在一层候选（都是没做过的，或都是做过的）里装 need 个位置：
+ * 材料组优先装（尽量精确凑满），剩下的空位才用散题垫底；
+ * 返回的顺序就是这一层的呈现顺序：[组（随机顺序）…, 散题（随机顺序）…]。
+ */
 function fillTier(tier: Unit[], need: number): Unit[] {
-  const groups = shuffle(tier.filter(isGroup))
-  const singles = tier.filter((u) => !isGroup(u))
-  const accepted: Unit[] = []
-  let used = 0
-
-  if (groups.length) {
-    const groupQuestions = sizeOf(groups)
-    const share = groupQuestions / (groupQuestions + singles.length)
-    // 材料组按题量占比分到的位置数，换算成组数
-    const x = ((need * share) / (groupQuestions / groups.length))
-    // 占比高（比如只练资料分析）时直接取整，尽量凑够题量；否则按概率取整，长期比例才准
-    const k = share >= 0.5 ? Math.round(x) : Math.floor(x) + (Math.random() < x - Math.floor(x) ? 1 : 0)
-    const chosen = chooseGroups(groups, k, need)
-    accepted.push(...chosen)
-    used += sizeOf(chosen)
-  }
-
-  // 单题补位
+  if (need <= 0) return []
+  const chosen = chooseGroups(tier.filter(isGroup), need)
+  const used = sizeOf(chosen)
+  // 散题只补组装完剩下的空位；chooseGroups 已把组覆盖到最大，后面不可能再塞进组
+  const singles = shuffle(tier.filter((u) => !isGroup(u)))
   const take = Math.min(need - used, singles.length)
-  accepted.push(...singles.slice(0, take))
-  used += take
-
-  // 还差位置（这一层几乎没有散题）：再看有没有放得下的组
-  for (const g of groups) {
-    if (used >= need) break
-    if (!accepted.includes(g) && used + g.qids.length <= need) {
-      accepted.push(g)
-      used += g.qids.length
-    }
-  }
-  return accepted
+  return [...chosen, ...singles.slice(0, take)]
 }
 
 /** 范围条件。年份、地区按「出现在哪套卷子里」算：同一道题可能在多套卷子里出现 */
@@ -227,20 +241,19 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
 }
 
 export function pickQuestions(src: PickSource, status: QuestionStatus, params: PickParams): string[] {
-  const tiers = poolUnits(src, status, params).map(shuffle)
+  const tiers = poolUnits(src, status, params)
 
-  const accepted: Unit[] = []
+  // 逐层装题：fresh 层整体在 review 层前面（分层语义优先于散题垫底——
+  // fresh 的散题排在 review 的组前面是允许的）；
+  // fillTier 返回的顺序（组在前、散题垫底）就是每层内的呈现顺序
+  const ordered: Unit[] = []
   let used = 0
   for (const tier of tiers) {
     if (used >= params.count) break
     const got = fillTier(tier, params.count - used)
-    accepted.push(...got)
+    ordered.push(...got)
     used += sizeOf(got)
   }
-
-  // 呈现顺序：每层内打乱，材料组保持连续
-  const ordered: Unit[] = []
-  for (const tier of tiers) ordered.push(...shuffle(tier.filter((u) => accepted.includes(u))))
 
   // 组内恢复原来的先后顺序：按在试卷里的题号，没有记录就按题目 id
   const chosen = ordered.flatMap((u) => u.qids)

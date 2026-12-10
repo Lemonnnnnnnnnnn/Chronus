@@ -205,3 +205,149 @@ test('按大类收窄', () => {
   assert.deepEqual([...picked].sort(), ['h1', 'h2', 'h3'])
   src.db.close()
 })
+
+// —— 材料组优先、散题垫底 ——
+
+/** 只有表结构的小题库，测试自己插题：put(题号列表, 材料 id)，散题传 null */
+function bareFixture() {
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, broken INTEGER DEFAULT 0)')
+  db.exec('CREATE TABLE papers (qid TEXT, paper TEXT, region TEXT, year INTEGER, seq INTEGER)')
+  const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, broken) VALUES (?, ?, ?, ?, ?)')
+  const put = (qids: string[], material: string | null, module = '资料分析', category = '增长') => {
+    for (const q of qids) ins.run(q, module, category, material, 0)
+  }
+  return { db, put, query: <T>(sql: string, ...params: (string | number | null)[]) => db.prepare(sql).all(...params) as T[] }
+}
+
+/** 材料组 M1：a1..a5（5 题）、M2：b1..b5（5 题）、M3：c1..c6（6 题），散题 t1..t8 */
+function orderFixture() {
+  const src = bareFixture()
+  src.put(['a1', 'a2', 'a3', 'a4', 'a5'], 'M1')
+  src.put(['b1', 'b2', 'b3', 'b4', 'b5'], 'M2')
+  src.put(['c1', 'c2', 'c3', 'c4', 'c5', 'c6'], 'M3')
+  src.put(['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'], null, '资料分析', '综合')
+  return src
+}
+
+test('优先精确凑满题量：10 题选 5+5 两组，而不是 6 题组 + 散题', () => {
+  const src = orderFixture()
+  for (let run = 0; run < 10; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    assert.equal(picked.length, 10)
+    // 恰好两个 5 题组整组出现；6 题组和散题都不出现
+    assert.equal(picked.filter((q) => q[0] === 'c' || q[0] === 't').length, 0)
+    assert.equal(picked.filter((q) => q[0] === 'a').length, 5)
+    assert.equal(picked.filter((q) => q[0] === 'b').length, 5)
+  }
+  src.db.close()
+})
+
+test('凑不出精确值时留最少空位：15 题 = 5+6 两组 + 4 道散题垫底', () => {
+  const src = orderFixture()
+  const picked = pickQuestions(src, none(), { ...base, count: 15 })
+  assert.equal(picked.length, 15)
+  // 组的部分是 5+6=11（不超过 15 的最大组组合），剩下 4 题用散题
+  assert.equal(picked.filter((q) => q[0] === 'c').length, 6)
+  assert.equal(picked.filter((q) => q[0] === 'a' || q[0] === 'b').length, 5)
+  assert.equal(picked.filter((q) => q[0] === 't').length, 4)
+  // 散题全部排在组的后面
+  const firstSingle = picked.findIndex((q) => q[0] === 't')
+  assert.ok(firstSingle > 0)
+  assert.ok(picked.slice(0, firstSingle).every((q) => q[0] !== 't'))
+  assert.ok(picked.slice(firstSingle).every((q) => q[0] === 't'))
+  src.db.close()
+})
+
+test('散题垫底：散题不得插在两个组之间', () => {
+  const src = orderFixture()
+  for (let run = 0; run < 30; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 13 })
+    assert.equal(picked.length, 13)
+    // 13 = 5+6 两组 + 2 散：一旦出现散题，后面就不能再出现组题
+    let seenSingle = false
+    for (const q of picked) {
+      if (q[0] === 't') seenSingle = true
+      else assert.ok(!seenSingle, `散题后面又出现了组题：${picked.join(',')}`)
+    }
+    assert.ok(seenSingle, '13 题里应有散题垫底')
+  }
+  src.db.close()
+})
+
+test('只有一个 6 题组、其余散题：10 题 = 6 题组连续在前 + 4 道散题垫底', () => {
+  const src = bareFixture()
+  src.put(['d1', 'd2', 'd3', 'd4', 'd5', 'd6'], 'M9')
+  src.put(['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'], null, '资料分析', '综合')
+  for (let run = 0; run < 20; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 10 })
+    assert.equal(picked.length, 10)
+    // 组在前且连续，散题垫底，每次垫的散题可以不同
+    assert.ok(picked.slice(0, 6).every((q) => q[0] === 'd'), `组没有连续排在最前：${picked.join(',')}`)
+    assert.ok(picked.slice(6).every((q) => q[0] === 't'))
+    assert.equal(new Set(picked).size, 10)
+  }
+  src.db.close()
+})
+
+test('无组纯散题：只能出散题时正常补位', () => {
+  const src = fixture()
+  const picked = pickQuestions(src, none(), { ...base, count: 2, modules: ['数量关系'] })
+  assert.equal(picked.length, 2)
+  assert.ok(picked.every((q) => ['s1', 's2', 's3'].includes(q)))
+  assert.equal(new Set(picked).size, 2)
+  src.db.close()
+})
+
+test('组的总量填不满题量：组有多少装多少，散题垫底', () => {
+  const src = orderFixture()
+  const picked = pickQuestions(src, none(), { ...base, count: 30 })
+  // 池里一共 16 题在组里 + 8 道散题，全出且不重复
+  assert.equal(picked.length, 24)
+  const all = [
+    'a1', 'a2', 'a3', 'a4', 'a5',
+    'b1', 'b2', 'b3', 'b4', 'b5',
+    'c1', 'c2', 'c3', 'c4', 'c5', 'c6',
+    't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8',
+  ]
+  assert.deepEqual([...picked].sort(), [...all].sort())
+  src.db.close()
+})
+
+test('分层优先于散题垫底：fresh 层的散题排在 review 层的组前面', () => {
+  const src = bareFixture()
+  src.put(['r1', 'r2', 'r3', 'r4'], 'R1')
+  src.put(['u1', 'u2', 'u3'], null, '资料分析', '综合')
+  // R1 全做过、r1 在习题本里 → review 层；u1..u3 没做过 → fresh 层
+  const picked = pickQuestions(src, status(['r1', 'r2', 'r3', 'r4'], ['r1']), { ...base, count: 8 })
+  // 池里一共 7 题：fresh 散题整体在前，review 的 R1 整组在后、不拆开
+  assert.equal(picked.length, 7)
+  assert.deepEqual([...picked.slice(0, 3)].sort(), ['u1', 'u2', 'u3'])
+  assert.deepEqual(picked.slice(3), ['r1', 'r2', 'r3', 'r4'])
+  src.db.close()
+})
+
+test('随机性：凑满同一题量的等价组合会变化', () => {
+  // 尺寸 3/4/5/6/7/8 各一组：11 题只能由 3+8、4+7、5+6 凑出，多次组卷应出现不同组合
+  const src = bareFixture()
+  const put = (prefix: string, size: number, material: string) => {
+    src.put(Array.from({ length: size }, (_, i) => `${prefix}${i + 1}`), material)
+  }
+  put('n', 3, 'R3')
+  put('o', 4, 'R4')
+  put('p', 5, 'R5')
+  put('q', 6, 'R6')
+  put('w', 7, 'R7')
+  put('x', 8, 'R8')
+  src.put(['t1', 't2', 't3', 't4'], null, '资料分析', '综合')
+  const shapes = new Set<string>()
+  for (let run = 0; run < 40; run++) {
+    const picked = pickQuestions(src, none(), { ...base, count: 11 })
+    // 每次都应精确凑满 11 题，不用散题；用到了哪些尺寸的组会变化
+    assert.equal(picked.length, 11)
+    assert.ok(picked.every((q) => q[0] !== 't'), `应全部用材料组凑满：${picked.join(',')}`)
+    shapes.add([...picked].map((q) => q[0]).sort().join(''))
+  }
+  assert.ok(shapes.size >= 2, `多次组卷应出现不同的等价组合，实际只有：${[...shapes].join(' / ')}`)
+  src.db.close()
+})
