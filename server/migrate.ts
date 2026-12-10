@@ -269,6 +269,26 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       ALTER TABLE attempts ADD COLUMN year INTEGER;
     `,
   },
+  {
+    id: 12,
+    name: 'question-tags',
+    // 自定义标签：一行 = 一道题的一个标签。纯筛选项——错题本、收藏、作答记录按它筛，
+    // 组卷时也能按它收窄；不扩大练习池、不改变出题逻辑。打标在答题页 / 回看页。
+    // id = qid + ':' + tag：同步层要单列主键（session_questions 同款做法），随做题记录同步。
+    sql: `
+      CREATE TABLE question_tags (
+        id TEXT PRIMARY KEY,
+        qid TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX question_tags_qid ON question_tags (qid, updated_at) WHERE deleted = 0;
+      CREATE INDEX question_tags_tag ON question_tags (tag) WHERE deleted = 0;
+    `,
+  },
 ]
 
 export function migrate(db: DatabaseSync): void {

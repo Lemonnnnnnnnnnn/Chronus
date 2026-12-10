@@ -92,6 +92,8 @@ export interface SessionScope {
    * 不填是默认的练习池：没做过的题 + 这些收录的题；标了「不再练习」的题怎么都不出。
    */
   source?: 'book' | 'wrong' | 'starred'
+  /** 只出打了这些标签（任一）的题；空/不填 = 不按标签筛。标签是筛选项，不扩大练习池 */
+  tags?: string[]
   /**
    * 旧版本存的「优先没做过的题 / 完全随机」开关。练习池现在是固定的，这个字段不再生效，
    * 留着只是为了能读旧会话的记录。
@@ -173,10 +175,18 @@ export interface AttemptRecord {
   answeredAt: number
 }
 
+/** 一个标签和它的使用数：侧栏筛选、打标时的补全列表用 */
+export interface TagInfo {
+  tag: string
+  count: number
+}
+
 /** 范围内某次作答的查询条件。modules / categories / durations 是「或」的关系（多选），几组之间是「且」 */
 export interface AttemptFilter {
   modules?: string[]
   categories?: string[]
+  /** 只看打了这些标签（任一）的题；空 = 不限 */
+  tags?: string[]
   /** 题型；空 = 不限 */
   qtypes?: string[]
   /** 解题时长的档位，见 shared/duration.ts */
@@ -253,6 +263,8 @@ export interface BookQuestion {
   starred: boolean
   inWrongBook: boolean
   retired: boolean
+  /** 手动打的标签（纯筛选维度，见 server/tags.ts）；没打过是空数组 */
+  tags: string[]
   /** 一共作答几次、其中答对几次、答错几次 */
   attempts: number
   correct: number

@@ -1,0 +1,120 @@
+/* 题目卡上的自定义标签：一排安静的小 chip + 「标签」入口。制图纸风格：发丝线、无圆角，选中不用色 */
+.root {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 22px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+}
+
+.x:hover {
+  color: var(--bad);
+}
+
+.add {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px dashed var(--line-strong);
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.add:hover {
+  border-color: var(--ink-3);
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.editor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.input {
+  width: 140px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* 补全下拉：纸面、发丝线、硬投影。按住 mousedown 加标签，不走 blur */
+.suggest {
+  position: absolute;
+  z-index: 40;
+  top: 26px;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.suggestItem {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-align: left;
+}
+
+.suggestItem:last-child {
+  border-bottom: 0;
+}
+
+.suggestItem:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.suggestCount {
+  color: var(--ink-3);
+  font-size: 11px;
+}

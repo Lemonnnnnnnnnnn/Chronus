@@ -24,7 +24,7 @@ export interface PickParams extends ScopeParams {
   count: number
 }
 
-/** 选题范围：模块、大类直接取题目上的字段 */
+/** 选题范围：模块、大类直接取题目上的字段；标签在记录库里，随 status 传进来 */
 export interface ScopeParams {
   modules?: string[]
   categories?: string[]
@@ -32,6 +32,8 @@ export interface ScopeParams {
   regions?: string[]
   /** 题型；空 = 不限 */
   qtypes?: string[]
+  /** 只出打了这些标签（任一）的题；空 = 不按标签筛 */
+  tags?: string[]
 }
 
 /**
@@ -51,6 +53,8 @@ export interface QuestionStatus {
   guessed: Set<string>
   /** 标了「不再练习」的题 */
   retired: Set<string>
+  /** 每道题的标签（qid → 标签集）：组卷带 tags 范围时用来筛候选 */
+  tags: Map<string, Set<string>>
 }
 
 export interface PickSource {
@@ -295,6 +299,11 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
   )
   const inPool = (qid: string): boolean => {
     if (status.retired.has(qid)) return false
+    // 标签是「或」：任一命中就算。没打标签的题在任何标签筛选下都不出
+    if (p.tags?.length) {
+      const mine = status.tags.get(qid)
+      if (!mine || !p.tags.some((t) => mine.has(t))) return false
+    }
     if (p.source === 'wrong') return status.wrong.has(qid)
     if (p.source === 'starred') return status.starred.has(qid)
     if (p.source === 'book') return status.book.has(qid)

@@ -17,6 +17,7 @@ const CreateSession = z.object({
       years: z.array(z.number().int()).optional(),
       regions: z.array(z.string()).optional(),
       qtypes: z.array(z.enum(['single', 'multi', 'judge'])).optional(),
+      tags: z.array(z.string()).optional(),
       paper: z.string().min(1).max(200).optional(),
       source: z.enum(['book', 'wrong', 'starred']).optional(),
       // 旧版本的「优先没做过的题」开关。练习池现在是固定的，收下来但不再生效
@@ -86,6 +87,7 @@ export function registerSessions(api: Hono, deps: ApiDeps): void {
           years: scope.years,
           regions: scope.regions,
           qtypes: scope.qtypes,
+          tags: scope.tags,
           source: scope.source,
           count: body.count,
         })

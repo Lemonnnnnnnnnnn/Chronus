@@ -15,6 +15,7 @@ import { registerSessions } from './sessions'
 import { registerSettings } from './settings'
 import { registerStats } from './stats'
 import { registerSync } from './sync'
+import { registerTags } from './tags'
 
 export interface ApiDeps {
   db: DatabaseSync
@@ -39,6 +40,7 @@ export function createApi(deps: ApiDeps): Hono {
   registerAnnotations(api, deps)
   registerNotes(api, deps)
   registerStats(api, deps)
+  registerTags(api, deps)
   registerSettings(api, deps)
   registerAi(api, deps)
   registerSync(api, deps)

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from './db'
 import { attemptsById } from './history'
+import { tagsOfMany } from './tags'
 import { durationOf } from '../shared/duration'
 import type { QuestionStatus } from './selection'
 import type { AttemptNeighbors, BookMark, BookQuestion } from '../shared/types'
@@ -35,7 +36,7 @@ const lastWrongAt = (db: DatabaseSync, qid: string): number =>
 /** 错题本成员：最近一次做错晚于移出的时间。没移出过（wrong_off_at = 0）的做错过就在 */
 const inWrongBookOf = (m: MarkRow | null, wrongAt: number): boolean => wrongAt > (m?.wrong_off_at ?? 0)
 
-/** 每道题的练习状态，组卷时用：做没做过、在错题本/收藏里、是不是不再练习 */
+/** 每道题的练习状态，组卷时用：做没做过、在错题本/收藏里、是不是不再练习；标签用来按范围收窄 */
 export function questionStatus(db: DatabaseSync): QuestionStatus {
   const seen = new Set<string>()
   const wrong = new Set<string>()
@@ -64,7 +65,14 @@ export function questionStatus(db: DatabaseSync): QuestionStatus {
     if (m.guessed) guessed.add(m.qid)
   }
   const book = new Set([...wrong, ...starred])
-  return { seen, wrong, starred, book, guessed, retired }
+  // 标签是筛选维度：组卷带 tags 范围时用它判断候选题，不影响练习池本身
+  const tags = new Map<string, Set<string>>()
+  for (const r of rows<{ qid: string; tag: string }>(db, 'SELECT qid, tag FROM question_tags WHERE deleted = 0')) {
+    const set = tags.get(r.qid)
+    if (set) set.add(r.tag)
+    else tags.set(r.qid, new Set([r.tag]))
+  }
+  return { seen, wrong, starred, book, guessed, retired, tags }
 }
 
 export function getBookMark(db: DatabaseSync, qid: string): BookMark {
@@ -200,6 +208,7 @@ export function listBook(
       starred,
       inWrongBook,
       retired,
+      tags: [],
       attempts: a.attempts,
       correct: a.correct,
       wrongs: a.wrongs,
@@ -218,8 +227,12 @@ export function listBook(
     const starred = !!m.starred
     const retired = !!m.retired
     if (!starred && !retired) continue
-    out.push({ qid, module: '', category: '', qtype: 'single', starred, inWrongBook: false, retired, attempts: 0, correct: 0, wrongs: 0, timeMs: 0, timed: 0, last: null })
+    out.push({ qid, module: '', category: '', qtype: 'single', starred, inWrongBook: false, retired, tags: [], attempts: 0, correct: 0, wrongs: 0, timeMs: 0, timed: 0, last: null })
   }
+
+  // 手动标签：纯筛选维度，列表带上它，页面按它筛
+  const tagMap = tagsOfMany(db, out.map((q) => q.qid))
+  for (const q of out) q.tags = tagMap.get(q.qid) ?? []
 
   const last = attemptsById(db, [...lastIds.values()])
   // 作答记录里没带模块、大类（很早的记录），或者这道题根本没答过：到题库里查
@@ -248,7 +261,7 @@ export function bookNeighbors(
   db: DatabaseSync,
   meta: (qids: string[]) => Map<string, { module: string; category: string; qtype?: string }>,
   qid: string,
-  opts: { source: 'wrong' | 'starred'; modules?: string[]; categories?: string[]; qtypes?: string[]; durations?: string[] },
+  opts: { source: 'wrong' | 'starred'; modules?: string[]; categories?: string[]; qtypes?: string[]; durations?: string[]; tags?: string[] },
 ): AttemptNeighbors {
   const chain = listBook(db, meta).filter((q) => {
     if (q.retired || !q.last) return false
@@ -257,6 +270,8 @@ export function bookNeighbors(
     if (opts.categories?.length && !opts.categories.includes(q.category)) return false
     if (opts.qtypes?.length && !opts.qtypes.includes(q.qtype)) return false
     if (opts.durations?.length && !opts.durations.includes(durationOf(q.last.timeMs))) return false
+    // 标签任一命中就算（多选是「或」，和模块、大类同款）
+    if (opts.tags?.length && !opts.tags.some((t) => q.tags.includes(t))) return false
     return true
   })
   const idx = chain.findIndex((q) => q.qid === qid)

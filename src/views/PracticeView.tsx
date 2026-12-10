@@ -19,6 +19,7 @@ import QuestionNote, { type NoteApi } from '../components/QuestionNote'
 import Notes from '../components/Notes'
 import AiExplain from '../components/AiExplain'
 import BookMarkButtons, { useBookMark } from '../components/BookMark'
+import TagEditor from '../components/TagEditor'
 import ThemeButton from '../components/ThemeButton'
 import { type AnnotationDraft } from '../components/RichText'
 import { useAnnotations } from '../lib/annotations'
@@ -153,6 +154,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   const book = useBookMark(qid, setError)
   const bookRef = useRef(book)
   bookRef.current = book
+  // 标签输入框的快捷键入口（T）。TagEditor 挂上去才有值
+  const tagFocusRef = useRef<(() => void) | null>(null)
   // 划词批注：解析、题干、材料里都能划
   const annotations = useAnnotations(qid, setError)
   const annFor = (field: AnnotationField) => annotations.list?.filter((a) => a.field === field)
@@ -680,6 +683,12 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       bookRef.current.toggle()
       return
     }
+    // T：给这道题打标签，把题目卡上的标签输入框拨出来（TagEditor 自己管输入、回车、Esc）
+    if (e.key === 't' || e.key === 'T') {
+      e.preventDefault()
+      tagFocusRef.current?.()
+      return
+    }
     if (phase === 'answering') {
       // ←/→ 也切题，规则和回看时一样：往前随便走，往后只能去已经答过的题（答题卡同款规则）
       if (e.key === 'ArrowLeft') {
@@ -916,6 +925,9 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
             <span className={`${styles.no} num`}>NO. {String(index + 1).padStart(3, '0')}</span>
           </span>
         </div>
+
+        {/* 自定义标签：纯筛选项，错题本 / 收藏 / 作答记录按它筛。答题中、回看时都能改 */}
+        <TagEditor qid={qid} onError={setError} focusRef={tagFocusRef} />
 
         <RichText
           html={question.stem}

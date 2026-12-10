@@ -34,6 +34,7 @@ const List = z.object({
   results: z.array(z.enum(['correct', 'wrong', 'timeout'])).optional(),
   years: z.array(z.coerce.number().int()).optional(),
   regions: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 })
@@ -73,6 +74,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       results: c.req.queries('results'),
       years: c.req.queries('years'),
       regions: c.req.queries('regions'),
+      tags: c.req.queries('tags'),
       session: c.req.query('session'),
       seq: c.req.query('seq'),
     })
@@ -106,6 +108,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       results: c.req.queries('results'),
       years: c.req.queries('years'),
       regions: c.req.queries('regions'),
+      tags: c.req.queries('tags'),
       limit: c.req.query('limit') ?? 50,
       offset: c.req.query('offset') ?? 0,
     })

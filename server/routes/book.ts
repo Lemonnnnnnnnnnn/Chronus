@@ -30,6 +30,7 @@ const Neighbors = z.object({
   categories: z.array(z.string()).optional(),
   qtypes: z.array(z.enum(['single', 'multi', 'judge'])).optional(),
   durations: z.array(z.enum(durationIds)).optional(),
+  tags: z.array(z.string()).optional(),
 })
 
 /** 这道题属于哪个科目：答过就从作答记录里取，没答过就到题库里找。两边都没有返回 null */
@@ -77,10 +78,11 @@ export function registerBook(api: Hono, deps: ApiDeps): void {
       categories: c.req.queries('categories'),
       qtypes: c.req.queries('qtypes'),
       durations: c.req.queries('durations'),
+      tags: c.req.queries('tags'),
     })
     if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
-    const { source, qid, modules, categories, qtypes, durations } = parsed.data
-    return c.json(bookNeighbors(deps.db, (qids) => bankMeta(deps, qids), qid, { source, modules, categories, qtypes, durations }))
+    const { source, qid, modules, categories, qtypes, durations, tags } = parsed.data
+    return c.json(bookNeighbors(deps.db, (qids) => bankMeta(deps, qids), qid, { source, modules, categories, qtypes, durations, tags }))
   })
 
   api.get('/book', (c) => c.json({ questions: listBook(deps.db, (qids) => bankMeta(deps, qids)) } satisfies { questions: BookQuestion[] }))

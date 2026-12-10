@@ -114,6 +114,11 @@ function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[]
   inList('a.result', f.results)
   inList('a.year', f.years)
   inList('a.region', f.regions)
+  // 标签挂在题上不在作答上：子查询任一命中就算（多选「或」，和模块同款）
+  if (f.tags?.length) {
+    where.push(`EXISTS (SELECT 1 FROM question_tags t WHERE t.qid = a.qid AND t.deleted = 0 AND t.tag IN (${f.tags.map(() => '?').join(',')}))`)
+    args.push(...f.tags)
+  }
   if (f.durations?.length) {
     const ranges = DURATIONS.filter((d) => f.durations!.includes(d.id))
     where.push(`(${ranges.map(() => '(a.time_ms >= ? AND a.time_ms < ?)').join(' OR ')})`)

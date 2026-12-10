@@ -20,7 +20,9 @@ export const shown = (current: string[]): string[] => (current.length ? current 
 export interface QuestionFilter {
   modules: string[]
   categories: string[]
-  /** 出哪些题型；空数组 = 不限，默认只看单选 */
+  /** 手动标签：打了这些标签（任一）的题才算；空数组 = 不限 */
+  tags: string[]
+  /** 出哪些题型；空数组 = 不限。错题本、收藏的内存筛选默认只看单选（EMPTY_FILTER）；作答记录的默认不限，随 URL 走 */
   qtypes: string[]
   /** 解题时长的档位，见 shared/duration.ts */
   durations: string[]
@@ -31,7 +33,7 @@ export interface QuestionFilter {
   regions: string[]
 }
 
-export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], qtypes: ['single'], durations: [], results: [], years: [], regions: [] }
+export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], tags: [], qtypes: ['single'], durations: [], results: [], years: [], regions: [] }
 
 /**
  * 侧栏筛选的缓存：应用运行期间记得每个页面（wrong / starred / history）筛过什么——

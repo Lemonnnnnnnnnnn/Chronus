@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Ban, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Star, X } from 'lucide-react'
 import { durationOf } from '../../shared/duration'
-import type { BankInfo, BookMark, BookQuestion, SessionDetail } from '../../shared/types'
+import type { BankInfo, BookMark, BookQuestion, SessionDetail, TagInfo } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
@@ -107,6 +107,8 @@ export default function LibraryView({
   const route = parseLibraryRoute(useHashPath()[0], active)
   const drill = route.list ? { module: route.modules[0], category: route.categories[0] } : null
   const [bank, setBank] = useState<BankInfo | null>(null)
+  // 所有在用的标签：侧栏筛选项。空时不渲染那一组
+  const [tagList, setTagList] = useState<TagInfo[] | null>(null)
   const [questions, setQuestions] = useState<BookQuestion[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [redoing, setRedoing] = useState<string | null>(null)
@@ -146,6 +148,9 @@ export default function LibraryView({
     api
       .get<{ banks: Record<string, BankInfo> }>('/api/bank')
       .then((r) => setBank(r.banks.xingce ?? null), () => {})
+    api
+      .get<{ tags: TagInfo[] }>('/api/tags')
+      .then((r) => setTagList(r.tags), () => {})
     // 有缓存先画出来，再向服务器要最新的（收藏、停练的标记可能刚在别的视图改过）
     if (cachedBook) setQuestions(cachedBook)
     void load()
@@ -171,8 +176,12 @@ export default function LibraryView({
     queue.current = running.catch(() => {})
   }
 
-  /** 把这一块的题整块重做：只出这一页的集合里、这些模块 / 大类范围内的题 */
-  const redo = async (key: string, scope: { modules: string[]; categories?: string[] }, count: number) => {
+  /** 把这一块的题整块重做：只出这一页的集合里、这些模块 / 大类 / 标签范围内的题 */
+  const redo = async (
+    key: string,
+    scope: { modules: string[]; categories?: string[]; qtypes?: string[]; tags?: string[] },
+    count: number,
+  ) => {
     if (count <= 0 || redoing !== null) return
     setRedoing(key)
     setError(null)
@@ -201,6 +210,8 @@ export default function LibraryView({
     .filter(inScope)
     .filter((q) => !filter.qtypes.length || filter.qtypes.includes(q.qtype))
     .filter((q) => !filter.durations.length || (q.last !== null && filter.durations.includes(durationOf(q.last.timeMs))))
+    // 标签任一命中就算（多选「或」，和模块同款）；空 = 不限
+    .filter((q) => !filter.tags.length || q.tags.some((t) => filter.tags.includes(t)))
   const stems = useStems(rows.map((q) => q.qid))
   // 行的回看地址带上筛选：练习页里「下一题」沿这个列表走
   const rowCtx = (() => {
@@ -208,6 +219,7 @@ export default function LibraryView({
     const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
     add('modules', filter.modules)
     add('categories', filter.categories)
+    add('tags', filter.tags)
     add('qtypes', filter.qtypes)
     add('durations', filter.durations)
     qs.set('from', source)
@@ -276,7 +288,7 @@ export default function LibraryView({
     navigate(`/${active}/list${query ? `?${query}` : ''}`)
   }
 
-  const redoButton = (key: string, label: string, scope: { modules: string[]; categories?: string[]; qtypes?: string[] }, n: number) => (
+  const redoButton = (key: string, label: string, scope: { modules: string[]; categories?: string[]; qtypes?: string[]; tags?: string[] }, n: number) => (
     <button type="button" className={listStyles.redoBtn} disabled={redoing !== null || n <= 0} onClick={() => void redo(key, scope, n)}>
       <RotateCcw size={12} strokeWidth={1.75} aria-hidden />
       {redoing === key ? '正在组卷…' : label}
@@ -325,7 +337,7 @@ export default function LibraryView({
       <div className={listStyles.layout}>
         {drill && (
           <aside className={listStyles.sidebar}>
-            <SideFilters bank={bank} value={filter} onChange={setFilter} />
+            <SideFilters bank={bank} value={filter} onChange={setFilter} tags={tagList} />
           </aside>
         )}
 
@@ -407,7 +419,7 @@ export default function LibraryView({
                 <h1 className={listStyles.title}>{level2Title}</h1>
                 <span className={`${listStyles.sub} num`}>共 {formatCount(rows.length)} 题</span>
                 <span className={listStyles.spacer} />
-                {redoButton(`page:${tab}`, `重做这 ${Math.min(rows.length, MAX_COUNT)} 题`, { modules: filter.modules, categories: filter.categories, qtypes: filter.qtypes }, rows.length)}
+                {redoButton(`page:${tab}`, `重做这 ${Math.min(rows.length, MAX_COUNT)} 题`, { modules: filter.modules, categories: filter.categories, qtypes: filter.qtypes, tags: filter.tags }, rows.length)}
               </div>
 
               {retiredCount > 0 && (
@@ -436,7 +448,7 @@ export default function LibraryView({
                   render={(q) => (
                     <QuestionRow key={q.qid} qid={q.qid} attempt={q.last} stem={stems.get(q.qid)} badge={badge(q)} actions={iconActions(q)} query={rowCtx} />
                   )}
-                  redo={(module, n) => redoButton(`module:${module}`, '重做', { modules: [module] }, n)}
+                  redo={(module, n) => redoButton(`module:${module}`, '重做', { modules: [module], tags: filter.tags }, n)}
                 />
               )}
             </>

@@ -29,7 +29,7 @@ function fixture() {
 const base = { count: 10, mode: 'mixed' as const }
 const groupOf = (qid: string) => (qid[0] === 'g' ? 'M1' : qid[0] === 'h' ? 'M2' : null)
 /** 没有任何作答记录和标记 */
-const none = (): QuestionStatus => ({ seen: new Set(), wrong: new Set(), starred: new Set(), book: new Set(), guessed: new Set(), retired: new Set() })
+const none = (): QuestionStatus => ({ seen: new Set(), wrong: new Set(), starred: new Set(), book: new Set(), guessed: new Set(), retired: new Set(), tags: new Map() })
 const status = (seen: string[], book: string[] = [], retired: string[] = [], guessed: string[] = []): QuestionStatus => {
   const wrong = new Set(book)
   const starred = new Set<string>()
@@ -40,6 +40,7 @@ const status = (seen: string[], book: string[] = [], retired: string[] = [], gue
     book: new Set([...wrong, ...starred]),
     guessed: new Set(guessed),
     retired: new Set(retired),
+    tags: new Map(),
   }
 }
 const ALL = ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3', 'z1', 's1', 's2', 's3']

@@ -1,6 +1,6 @@
 import Cells from './Cells'
 import { DURATIONS } from '../../shared/duration'
-import type { AttemptFacets, BankInfo } from '../../shared/types'
+import type { AttemptFacets, BankInfo, TagInfo } from '../../shared/types'
 import { ALL, facet, shown, type QuestionFilter } from '../lib/filters'
 import { formatCount } from '../lib/format'
 import styles from './QuestionList.module.css'
@@ -8,19 +8,28 @@ import styles from './QuestionList.module.css'
 export type { QuestionFilter }
 export { EMPTY_FILTER } from '../lib/filters'
 
-const RESULTS = [
+/** 题型格子与范围条 chip 共用的选项 */
+export const QTYPES = [
+  { value: 'single', label: '单选' },
+  { value: 'multi', label: '多选' },
+  { value: 'judge', label: '判断' },
+]
+
+/** 结果格子与范围条 chip 共用的选项 */
+export const RESULTS = [
   { value: 'correct', label: '答对' },
   { value: 'wrong', label: '答错' },
   { value: 'timeout', label: '超时' },
 ]
 
-/** 侧栏里的筛选：模块、大类、解题时长（结果只在作答记录页给，年份/地区跟着 facets 给）。「不限」的用法和首页一样 */
+/** 侧栏里的筛选：模块、大类、标签、解题时长（结果只在作答记录页给，年份/地区跟着 facets 给）。「不限」的用法和首页一样 */
 export default function SideFilters({
   bank,
   value,
   onChange,
   results = false,
   scope,
+  tags,
 }: {
   bank: BankInfo | null
   value: QuestionFilter
@@ -28,6 +37,8 @@ export default function SideFilters({
   results?: boolean
   /** 作答过的年份、地区（attemptFacets），不传就不出这两组筛选项 */
   scope?: AttemptFacets | null
+  /** 所有在用的标签（/api/tags）；没有打过任何标签时整组不出 */
+  tags?: TagInfo[] | null
 }) {
   const categories = bank?.modules.filter((m) => value.modules.includes(m.module)).flatMap((m) => m.categories) ?? []
 
@@ -73,6 +84,20 @@ export default function SideFilters({
           options={[{ value: ALL, label: '不限' }, ...categories.map((c) => ({ value: c.category, label: c.category }))]}
         />
       </div>
+      {tags && tags.length > 0 && (
+        <div>
+          <span className={styles.sideLabel}>标签</span>
+          <Cells
+            multi
+            grid
+            min={104}
+            label="标签"
+            value={shown(value.tags)}
+            onChange={(next) => onChange({ ...value, tags: facet(value.tags)(next) })}
+            options={[{ value: ALL, label: '不限' }, ...tags.map((t) => ({ value: t.tag, label: t.tag, hint: formatCount(t.count) }))]}
+          />
+        </div>
+      )}
       <div>
         <span className={styles.sideLabel}>题型</span>
         <Cells
@@ -82,12 +107,7 @@ export default function SideFilters({
           label="题型"
           value={shown(value.qtypes)}
           onChange={(next) => onChange({ ...value, qtypes: facet(value.qtypes)(next) })}
-          options={[
-            { value: ALL, label: '不限' },
-            { value: 'single', label: '单选' },
-            { value: 'multi', label: '多选' },
-            { value: 'judge', label: '判断' },
-          ]}
+          options={[{ value: ALL, label: '不限' }, ...QTYPES]}
         />
       </div>
       <div>
