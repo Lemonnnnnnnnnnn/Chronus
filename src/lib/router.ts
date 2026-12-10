@@ -7,7 +7,7 @@ function read(): string {
   return h.startsWith('#/') ? h.slice(1) : '/'
 }
 
-export function useHashPath(): [string, (to: string) => void] {
+export function useHashPath(): [string, (to: string, opts?: { replace?: boolean }) => void] {
   const [path, setPath] = useState(read)
 
   useEffect(() => {
@@ -16,7 +16,14 @@ export function useHashPath(): [string, (to: string) => void] {
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
 
-  const navigate = useCallback((to: string) => {
+  const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
+    if (opts?.replace) {
+      // replace：筛选项的微调（点格子、点 chip）不把每一步都压进浏览器历史。
+      // replaceState 不触发 hashchange，手动广播一次，让所有 useHashPath 的实例一起跟上新地址
+      history.replaceState(null, '', `#${to}`)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+      return
+    }
     window.location.hash = to
   }, [])
 

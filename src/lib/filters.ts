@@ -69,3 +69,47 @@ export function useFilter(page: string): [QuestionFilter, (next: QuestionFilter 
 
 /** 筛选里的时长档位是否合法（从别处恢复时兜底用） */
 export const isDurationId = (v: string): boolean => (durationIds as readonly string[]).includes(v)
+
+/* —— 作答记录页的筛选 ↔ URL 查询串 ——
+   作答记录的筛选全部住在地址栏里：统计卡片层（#/history）和明细列表层（#/history/list）共用同一段查询串，
+   参数名与 /api/attempts 一致。模块、大类是下钻维度：只在列表层的 URL 上，统计层永远不带。 */
+
+/**
+ * URL 查询串 → 筛选对象。缺的维度 = 不限（空数组）；题型的默认也是不限，不走 EMPTY_FILTER 的「仅单选」。
+ * 深链里可能带来乱值：空串和「不限」的占位值丢掉，年份只留正整数，时长档位不在表里也丢掉，剩下的照单全收。
+ */
+export function filterFromQuery(qs: URLSearchParams): QuestionFilter {
+  const list = (key: string): string[] => qs.getAll(key).filter((v) => v !== '' && v !== ALL)
+  return {
+    modules: list('modules'),
+    categories: list('categories'),
+    tags: list('tags'),
+    qtypes: list('qtypes'),
+    durations: list('durations').filter(isDurationId),
+    results: list('results'),
+    years: list('years')
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0),
+    regions: list('regions'),
+  }
+}
+
+/**
+ * 筛选对象 → URL 查询串。空维度省略（= 不限）；顺序固定（模块、大类在前，其余按侧栏的顺序），
+ * 同一个筛选永远序列化成同一个串：地址栏、请求串、缓存键才对得上。
+ */
+export function filterToQuery(f: QuestionFilter): string {
+  const qs = new URLSearchParams()
+  const add = (key: string, values: readonly (string | number)[]): void => {
+    for (const v of values) qs.append(key, String(v))
+  }
+  add('modules', f.modules)
+  add('categories', f.categories)
+  add('tags', f.tags)
+  add('qtypes', f.qtypes)
+  add('durations', f.durations)
+  add('results', f.results)
+  add('years', f.years)
+  add('regions', f.regions)
+  return qs.toString()
+}

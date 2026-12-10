@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronLeft, Trash2 } from 'lucide-react'
-import type { AttemptFacets, AttemptPage, BankInfo, SessionGroup, SessionPage } from '../../shared/types'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronLeft, Trash2, X } from 'lucide-react'
+import type { AttemptFacets, AttemptPage, BankInfo, SessionGroup, SessionPage, TagInfo } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import QuestionRow from '../components/QuestionRow'
 import QuestionGroups from '../components/QuestionGroups'
-import SideFilters, { type QuestionFilter } from '../components/SideFilters'
+import SideFilters, { QTYPES, RESULTS, type QuestionFilter } from '../components/SideFilters'
 import GroupRow from '../components/GroupRow'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
-import { useFilter } from '../lib/filters'
+import { filterFromQuery, filterToQuery } from '../lib/filters'
+import { DURATIONS } from '../../shared/duration'
 import { formatCount, formatDuration, formatPercent } from '../lib/format'
 import { setNavNeighbors } from '../lib/listNav'
 import { groupByModule } from '../lib/group'
@@ -26,16 +27,9 @@ const PAGE_SIZE = 50
  */
 const pageCache = new Map<string, AttemptPage>()
 
+/** 请求串 = URL 筛选 + 分页；分页参数不进地址栏 */
 function attemptsQuery(f: QuestionFilter, limit: number, offset: number): string {
-  const qs = new URLSearchParams()
-  const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
-  add('modules', f.modules)
-  add('categories', f.categories)
-  add('qtypes', f.qtypes)
-  add('durations', f.durations)
-  add('results', f.results)
-  add('years', f.years.map(String))
-  add('regions', f.regions)
+  const qs = new URLSearchParams(filterToQuery(f))
   qs.set('limit', String(limit))
   qs.set('offset', String(offset))
   return qs.toString()
@@ -66,12 +60,56 @@ function Nums({ children }: { children: ReactNode }) {
   return <div className={listStyles.lvCardNums}>{children}</div>
 }
 
+/** 范围条上的一枚 chip：label 展示维度和值，✕ 单独移除这一个值 */
+interface ScopeChip {
+  key: string
+  label: string
+  remove: () => void
+}
+
+/** 统计卡片上方的范围条：URL 上有激活筛选时才出现；✕ 单独移除一个值，「清除全部」清掉整个范围 */
+function ScopeBar({ chips, onClear }: { chips: ScopeChip[]; onClear: () => void }) {
+  return (
+    <div className={listStyles.scopeBar} role="group" aria-label="当前筛选范围">
+      {chips.map((c) => (
+        <span key={c.key} className={listStyles.scopeChip}>
+          {c.label}
+          <button
+            type="button"
+            className={listStyles.scopeChipX}
+            title={`移除${c.label}`}
+            aria-label={`移除${c.label}`}
+            onClick={c.remove}
+          >
+            <X size={12} strokeWidth={1.75} aria-hidden />
+          </button>
+        </span>
+      ))}
+      <button type="button" className={listStyles.scopeClear} onClick={onClear}>
+        清除全部
+      </button>
+    </div>
+  )
+}
+
+// chip 的说法和侧栏格子保持一致；题型 chip 用「仅 X」的口吻
+const qtypeName = (v: string): string => QTYPES.find((t) => t.value === v)?.label ?? v
+const durationName = (v: string): string => DURATIONS.find((d) => d.id === v)?.label ?? v
+const resultName = (v: string): string => RESULTS.find((r) => r.value === v)?.label ?? v
+
 /** 作答记录，两层导航：先看按模块和大类汇总的统计，点一块进该块的作答列表 */
 export default function HistoryView() {
-  const [, navigate] = useHashPath()
-  const route = parseLibraryRoute(useHashPath()[0], 'history')
-  const drill = route.list ? { module: route.modules[0], category: route.categories[0] } : null
+  const [path, navigate] = useHashPath()
+  // 两层地址：#/history 是统计卡片层，#/history/list 是下钻后的明细列表。模块、大类也从查询串里拿（见下）
+  const { list } = parseLibraryRoute(path, 'history')
+  // 筛选只有一个来源：地址栏。模块、大类（下钻维度，列表层才有）和其余范围维度在同一段查询串里，
+  // 不再有内存镜像（原 useFilter('history') + 路由同步 effect），URL 变了筛选就变，浏览器前进后退自然还原
+  const [, query = ''] = path.split('?')
+  const filter = useMemo(() => filterFromQuery(new URLSearchParams(query)), [query])
+  const drill = list ? { module: filter.modules[0], category: filter.categories[0] } : null
   const [bank, setBank] = useState<BankInfo | null>(null)
+  // 所有在用的标签：侧栏筛选项。空时不渲染那一组
+  const [tagList, setTagList] = useState<TagInfo[] | null>(null)
   const [page, setPage] = useState<AttemptPage | null>(null)
   // 作答过的年份、地区（题目出处）：侧栏筛选的选项。从全部作答算，不跟着筛选变
   const [facets, setFacets] = useState<AttemptFacets | null>(null)
@@ -81,8 +119,6 @@ export default function HistoryView() {
   const [deleteMode, setDeleteMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [confirming, setConfirming] = useState(false)
-  // 侧栏筛选存在内存里：进题目详情再回来还是上次的样子，重启应用回到「不限」
-  const [filter, setFilter] = useFilter('history')
   // 页面下方「最近题组」预览的几条，完整列表在 #/groups
   const [recentGroups, setRecentGroups] = useState<SessionGroup[] | null>(null)
   // 只认最后一次发出的请求的结果
@@ -90,18 +126,7 @@ export default function HistoryView() {
   // 删除后强制重新拉取（缓存里还有旧数据）
   const [tick, setTick] = useState(0)
 
-  // 路由进了某一块的列表：模块、大类跟着路由走，其余筛选项用记着的
-  const routeKey = `${route.modules.join('\n')}|${route.categories.join('\n')}`
-  useEffect(() => {
-    const [modules, categories] = routeKey.split('|')
-    setFilter((cur) => ({
-      ...cur,
-      modules: modules ? modules.split('\n') : [],
-      categories: categories ? categories.split('\n') : [],
-    }))
-  }, [routeKey, setFilter])
-
-  // 依赖查询串而不是 filter 对象：路由同步改写模块、大类但值没变时，不会把还没发出的请求清掉
+  // 请求串由 URL 派生，URL 不变时 filter 的引用稳定，这个串不会无谓地变
   const key = attemptsQuery(filter, PAGE_SIZE, 0)
 
   // 换筛选或强制刷新时清掉勾选
@@ -114,6 +139,9 @@ export default function HistoryView() {
     api
       .get<{ banks: Record<string, BankInfo> }>('/api/bank')
       .then((r) => setBank(r.banks.xingce ?? null), () => {})
+    api
+      .get<{ tags: TagInfo[] }>('/api/tags')
+      .then((r) => setTagList(r.tags), () => {})
     api
       .get<AttemptFacets>('/api/attempts/facets?subject=xingce')
       .then((r) => setFacets(r), () => {})
@@ -197,16 +225,29 @@ export default function HistoryView() {
     }
   }
 
+  /** 筛选微调（点侧栏格子、点 chip）：replace 写地址栏，不把每一步都压进浏览器历史。
+      统计层只写范围维度；列表层连模块、大类一起写（它们也在查询串里） */
+  const writeFilter = (next: QuestionFilter): void => {
+    const base = drill ? '/history/list' : '/history'
+    const q = filterToQuery(drill ? next : { ...next, modules: [], categories: [] })
+    navigate(q ? `${base}?${q}` : base, { replace: true })
+  }
+
+  /** 下钻和返回是真实导航（push）：浏览器前进、后退能还原。
+      去列表层：地址 = 模块/大类 + 当前范围；回统计层：去掉模块/大类，范围保留 */
   const drillTo = (d: { module?: string; category?: string } | null): void => {
     if (!d) {
-      navigate('/history')
+      const q = filterToQuery({ ...filter, modules: [], categories: [] })
+      navigate(q ? `/history?${q}` : '/history')
       return
     }
-    const qs = new URLSearchParams()
-    if (d.module) qs.set('modules', d.module)
-    if (d.category) qs.set('categories', d.category)
-    const query = qs.toString()
-    navigate(`/history/list${query ? `?${query}` : ''}`)
+    const next: QuestionFilter = {
+      ...filter,
+      modules: d.module ? [d.module] : [],
+      categories: d.category ? [d.category] : [],
+    }
+    const q = filterToQuery(next)
+    navigate(q ? `/history/list?${q}` : '/history/list')
   }
 
   const attempts = page?.attempts ?? []
@@ -226,20 +267,60 @@ export default function HistoryView() {
     })
   }
   const stats = page?.byModule ?? []
-  // 行的回看地址带上筛选：练习页里「下一题」沿这个列表走
+  // 行的回看地址带上筛选（与 /api/attempts 同一套参数）：练习页里「下一题」沿这个列表走
   const rowCtx = (() => {
-    const qs = new URLSearchParams()
-    const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
-    add('modules', filter.modules)
-    add('categories', filter.categories)
-    add('qtypes', filter.qtypes)
-    add('durations', filter.durations)
-    add('results', filter.results)
-    add('years', filter.years.map(String))
-    add('regions', filter.regions)
+    const qs = new URLSearchParams(filterToQuery(filter))
     qs.set('from', 'history')
     return qs.toString()
   })()
+  // 当前 URL 上的范围筛选拆成 chip。模块、大类是下钻维度，不进范围条：统计层地址上永远没有它们
+  const scopeChips: ScopeChip[] = []
+  for (const v of filter.qtypes) {
+    scopeChips.push({
+      key: `qtypes:${v}`,
+      label: `仅${qtypeName(v)}`,
+      remove: () => writeFilter({ ...filter, qtypes: filter.qtypes.filter((x) => x !== v) }),
+    })
+  }
+  for (const v of filter.durations) {
+    scopeChips.push({
+      key: `durations:${v}`,
+      label: `时长 ${durationName(v)}`,
+      remove: () => writeFilter({ ...filter, durations: filter.durations.filter((x) => x !== v) }),
+    })
+  }
+  for (const v of filter.results) {
+    scopeChips.push({
+      key: `results:${v}`,
+      label: `结果 ${resultName(v)}`,
+      remove: () => writeFilter({ ...filter, results: filter.results.filter((x) => x !== v) }),
+    })
+  }
+  for (const v of filter.tags) {
+    scopeChips.push({
+      key: `tags:${v}`,
+      label: `标签 ${v}`,
+      remove: () => writeFilter({ ...filter, tags: filter.tags.filter((x) => x !== v) }),
+    })
+  }
+  for (const y of filter.years) {
+    scopeChips.push({
+      key: `years:${y}`,
+      label: `年份 ${y}`,
+      remove: () => writeFilter({ ...filter, years: filter.years.filter((x) => x !== y) }),
+    })
+  }
+  for (const v of filter.regions) {
+    scopeChips.push({
+      key: `regions:${v}`,
+      label: `地区 ${v}`,
+      remove: () => writeFilter({ ...filter, regions: filter.regions.filter((x) => x !== v) }),
+    })
+  }
+  /** 清除全部范围筛选（模块、大类是下钻维度，不归它管） */
+  const clearScope = (): void =>
+    writeFilter({ ...filter, tags: [], qtypes: [], durations: [], results: [], years: [], regions: [] })
+
   const grand = stats.reduce(
     (s, x) => {
       s.answered += x.answered
@@ -257,7 +338,7 @@ export default function HistoryView() {
       <div className={listStyles.layout}>
         {drill && (
           <aside className={listStyles.sidebar}>
-            <SideFilters bank={bank} value={filter} onChange={setFilter} results scope={facets} />
+            <SideFilters bank={bank} value={filter} onChange={writeFilter} results scope={facets} tags={tagList} />
           </aside>
         )}
 
@@ -268,6 +349,7 @@ export default function HistoryView() {
                 <h1 className={listStyles.title}>作答记录</h1>
                 <span className={`${listStyles.sub} num`}>{page ? `共 ${formatCount(page.total)} 次` : '正在加载…'}</span>
               </div>
+              {scopeChips.length > 0 && <ScopeBar chips={scopeChips} onClear={clearScope} />}
               {error && (
                 <p className={listStyles.error} role="alert">
                   {error}

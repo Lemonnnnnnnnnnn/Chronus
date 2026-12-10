@@ -223,6 +223,56 @@
   color: var(--ink);
 }
 
+/* ---------- 范围条：统计卡片上方的一排 chip，展示当前 URL 里的筛选范围 ----------
+   整条只在有激活筛选时出现；chip 本身不可点，右边的 ✕ 才移除该值。无圆角，朱砂只给可点的 ✕ 和清除 */
+.scopeBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.scopeChip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 3px 6px 3px 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.scopeChipX {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.scopeChipX:hover {
+  color: var(--accent);
+}
+
+.scopeClear {
+  padding: 3px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.scopeClear:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* 侧栏里收起来的统计 */
 .statsToggle {
   display: flex;
