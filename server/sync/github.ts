@@ -2,8 +2,8 @@
  * GitHub REST 接口的最小客户端，只做同步和题库分发用到的那几件事。
  *
  *   GET  /repos/{o}/{r}                         仓库信息（默认分支、是否私有）
- *   GET  /repos/{o}/{r}/git/trees/{ref}         文件清单
- *   GET  /repos/{o}/{r}/contents/{path}         文件内容（Raw 媒体类型直接给正文）
+ *   GET  /repos/{o}/{r}/git/trees/{ref}         文件清单（含全部子目录，笔记图片也在这里）
+ *   GET  /repos/{o}/{r}/contents/{path}         文件内容（Raw 媒体类型直接给正文，文本和二进制都走它）
  *   PUT  /repos/{o}/{r}/contents/{path}         写文件，带上原文件的 sha，被别人改过会 409
  *   GET  /repos/{o}/{r}/releases/tags/{tag}     题库包所在的 Release
  *   GET  /repos/{o}/{r}/releases/assets/{id}    下载附件（Accept: application/octet-stream，会 302 到对象存储）
@@ -43,12 +43,14 @@ export interface GitHubClient {
   /** owner/repo */
   readonly name: string
   repo(): Promise<{ defaultBranch: string; isPrivate: boolean }>
-  /** records/ 下的全部文件：路径 → 内容指纹（git blob sha）。空仓库返回空表 */
-  recordTree(branch: string): Promise<Map<string, string>>
+  /** 仓库里全部文件（递归）：路径 → 内容指纹（git blob sha）。空仓库返回空表 */
+  tree(branch: string): Promise<Map<string, string>>
   /** 文本文件的内容；不存在返回 null */
   getText(path: string): Promise<string | null>
-  /** 新建或覆盖一个文本文件。文件已存在时必须带上它当前的 sha */
-  putText(path: string, content: string, sha: string | null, message: string): Promise<{ sha: string }>
+  /** 二进制文件（上传的笔记图片）的内容；不存在返回 null */
+  getBinary(path: string): Promise<Buffer | null>
+  /** 新建或覆盖一个文件（文本或二进制）。文件已存在时必须带上它当前的 sha */
+  putFile(path: string, content: string | Uint8Array, sha: string | null, message: string): Promise<{ sha: string }>
   releaseAssets(tag: string): Promise<ReleaseAsset[]>
   /** 开始下载一个附件，响应体是流。大文件下载多久算超时由调用方用 signal 决定 */
   openAsset(url: string, signal?: AbortSignal): Promise<Response>
@@ -97,7 +99,8 @@ export function createGitHub(opts: GitHubOptions): GitHubClient {
     'x-github-api-version': API_VERSION,
   })
 
-  async function call(method: 'GET' | 'PUT', path: string, body?: unknown, accept = 'application/vnd.github+json'): Promise<string> {
+  /** binary 为 true 时把响应体读成 Buffer（笔记图片）；出错时仍然拿文本来描述原因 */
+  async function call(method: 'GET' | 'PUT', path: string, body?: unknown, accept = 'application/vnd.github+json', binary = false): Promise<string | Buffer> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
     try {
@@ -107,9 +110,8 @@ export function createGitHub(opts: GitHubOptions): GitHubClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
       })
-      const text = await res.text()
-      if (!res.ok) throw new GitHubError(res.status, describe(res.status, text))
-      return text
+      if (!res.ok) throw new GitHubError(res.status, describe(res.status, await res.text()))
+      return binary ? Buffer.from(await res.arrayBuffer()) : await res.text()
     } catch (err) {
       if (err instanceof GitHubError) throw err
       if (isAbort(err)) throw new GitHubError(0, '连接 GitHub 超时了，请检查网络')
@@ -124,23 +126,24 @@ export function createGitHub(opts: GitHubOptions): GitHubClient {
     name: `${owner}/${repo}`,
 
     async repo() {
-      const r = JSON.parse(await call('GET', base)) as { default_branch?: string; private?: boolean }
+      const r = JSON.parse((await call('GET', base)) as string) as { default_branch?: string; private?: boolean }
       return { defaultBranch: r.default_branch || 'main', isPrivate: r.private === true }
     },
 
-    async recordTree(branch) {
+    async tree(branch) {
       // 空仓库（一次提交都没有）返回 409，没有这个分支返回 404，都当作没有文件
       let text: string
       try {
-        text = await call('GET', `${base}/git/trees/${encodeURIComponent(branch)}?recursive=1`)
+        text = await call('GET', `${base}/git/trees/${encodeURIComponent(branch)}?recursive=1`) as string
       } catch (err) {
         if (err instanceof GitHubError && (err.status === 404 || err.status === 409)) return new Map()
         throw err
       }
       const data = JSON.parse(text) as { tree?: { path?: string; type?: string; sha?: string }[]; truncated?: boolean }
       const tree = new Map<string, string>()
+      // 不按目录筛：records/（同步记录）和 uploads/（笔记图片）都从这一份清单里对账
       for (const item of data.tree ?? []) {
-        if (item.type === 'blob' && item.path?.startsWith('records/') && item.sha) tree.set(item.path, item.sha)
+        if (item.type === 'blob' && item.path && item.sha) tree.set(item.path, item.sha)
       }
       return tree
     },
@@ -148,25 +151,35 @@ export function createGitHub(opts: GitHubOptions): GitHubClient {
     async getText(path) {
       try {
         // 大文件（1 MB 以上）只能用 Raw 媒体类型取正文，小文件用它也一样
-        return await call('GET', `${base}/contents/${encodePath(path)}`, undefined, 'application/vnd.github.raw+json')
+        return await call('GET', `${base}/contents/${encodePath(path)}`, undefined, 'application/vnd.github.raw+json') as string
       } catch (err) {
         if (err instanceof GitHubError && err.status === 404) return null
         throw err
       }
     },
 
-    async putText(path, content, sha, message) {
+    async getBinary(path) {
+      try {
+        const bytes = await call('GET', `${base}/contents/${encodePath(path)}`, undefined, 'application/vnd.github.raw+json', true)
+        return bytes as Buffer
+      } catch (err) {
+        if (err instanceof GitHubError && err.status === 404) return null
+        throw err
+      }
+    },
+
+    async putFile(path, content, sha, message) {
       const text = await call('PUT', `${base}/contents/${encodePath(path)}`, {
         message,
-        content: Buffer.from(content, 'utf8').toString('base64'),
+        content: Buffer.from(content).toString('base64'),
         ...(sha ? { sha } : {}),
-      })
+      }) as string
       const data = JSON.parse(text) as { content?: { sha?: string } }
       return { sha: data.content?.sha ?? '' }
     },
 
     async releaseAssets(tag) {
-      const text = await call('GET', `${base}/releases/tags/${encodeURIComponent(tag)}`)
+      const text = (await call('GET', `${base}/releases/tags/${encodeURIComponent(tag)}`)) as string
       const data = JSON.parse(text) as { assets?: { id: number; name: string; size: number; url: string }[] }
       return (data.assets ?? []).map((a) => ({ id: a.id, name: a.name, size: a.size, url: a.url }))
     },

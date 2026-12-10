@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -33,6 +33,7 @@ function device(gh: FakeGitHub, token = TOKEN_A) {
     db: openAppDb(path.join(dir, 'app.db')),
     secrets,
     fetchImpl: fetchFromFake(gh.app),
+    uploadsDir: path.join(dir, 'uploads'),
     repo: { owner: 'someone', repo: 'data' },
     now: () => clock,
   })
@@ -360,4 +361,58 @@ test('列完文件清单之后文件被别处改了：推送撞上冲突，重�
   // 别处加的那条记录也进了本地库
   assert.equal(count(a.db, 'sessions'), 3)
   a.close()
+})
+
+test('笔记图片跟着同步走：A 推上去，B 拉下来内容一致，指纹对上后不再重传', async () => {
+  const gh = fake()
+  const a = device(gh)
+  const b = device(gh)
+  try {
+    await a.configure()
+    // 上传接口落盘的产物：一张本地图，还没有对应的笔记记录
+    const bytes = Buffer.from('fake-webp-' + 'x'.repeat(64))
+    mkdirSync(path.join(a.dir, 'uploads'), { recursive: true })
+    writeFileSync(path.join(a.dir, 'uploads', 'img-1.webp'), bytes)
+
+    const r1 = await a.sync()
+    assert.deepEqual([r1.uploads.pushed, r1.uploads.pulled], [1, 0])
+    assert.ok(gh.files(REPO).includes('uploads/img-1.webp'))
+    assert.deepEqual(gh.getFile(REPO, 'uploads/img-1.webp'), bytes)
+
+    await b.configure()
+    const r2 = await b.sync()
+    assert.deepEqual([r2.uploads.pushed, r2.uploads.pulled], [0, 1])
+    assert.deepEqual(readFileSync(path.join(b.dir, 'uploads', 'img-1.webp')), bytes)
+
+    // 双方再同步：指纹都已对上，不推不拉，远端也没有新提交
+    a.tick(21)
+    b.tick(21)
+    const r3 = await a.sync()
+    const r4 = await b.sync()
+    assert.equal(r3.uploads.pushed, 0)
+    assert.equal(r4.uploads.pulled, 0)
+    assert.equal(gh.commits.filter((c) => c.path.startsWith('uploads/')).length, 1)
+  } finally {
+    a.close()
+    b.close()
+  }
+})
+
+test('远端 uploads 里的路径穿越名字不落盘；本地目录还不存在时推送是空操作', async () => {
+  const gh = fake()
+  const a = device(gh)
+  try {
+    await a.configure()
+    gh.putFile(REPO, 'uploads/../evil.webp', 'boom')
+    // 形状合法的名字照常拉下来（扩展名只在上传时把关，拉取只防穿越）
+    gh.putFile(REPO, 'uploads/stray.txt', 'boom')
+    const report = await a.sync()
+    assert.equal(report.uploads.pulled, 1)
+    assert.ok(!existsSync(path.join(a.dir, 'evil.webp')))
+    assert.ok(existsSync(path.join(a.dir, 'uploads', 'stray.txt')))
+    // 没有本地图片目录（一张图都没传过）也不碍事推送：目录是拉取/上传时才建的，推送前不需要它
+    assert.equal(getSyncError(a.db), null)
+  } finally {
+    a.close()
+  }
 })

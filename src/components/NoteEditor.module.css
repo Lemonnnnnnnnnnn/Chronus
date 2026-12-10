@@ -106,6 +106,12 @@
   background: var(--selection);
 }
 
+/* 笔记里的截图：缩在栏宽以内，别把框撑出横向滚动 */
+.editor :global(.milkdown img) {
+  max-width: 100%;
+  height: auto;
+}
+
 /* 公式是正文不是可点击态，墨色；编辑器 UI（选中、工具条）仍走朱砂 */
 .editor :global(.milkdown span[data-type='math_inline']),
 .editor :global(.milkdown .milkdown-latex-inline-edit) {

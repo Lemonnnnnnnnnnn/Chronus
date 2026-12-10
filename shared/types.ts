@@ -568,6 +568,8 @@ export interface SyncReport {
   pushed: number
   /** 下载的远端文件数 */
   files: number
+  /** 笔记图片：拉取/推送的文件数 */
+  uploads: { pulled: number; pushed: number }
   ms: number
 }
 

@@ -16,6 +16,7 @@ import { registerSettings } from './settings'
 import { registerStats } from './stats'
 import { registerSync } from './sync'
 import { registerTags } from './tags'
+import { registerUploads } from './uploads'
 
 export interface ApiDeps {
   db: DatabaseSync
@@ -25,6 +26,8 @@ export interface ApiDeps {
   fetchImpl: typeof fetch
   /** 题库图片的内容；科目或文件名不对、图片不存在时返回 null */
   readImage(subject: string, name: string): Buffer | null
+  /** 笔记图片的落盘目录（data/uploads），上传接口和同步引擎共用 */
+  uploadsDir: string
   /** 记录有改动时调用 notify，稍后自动同步 */
   sync: SyncService
 }
@@ -41,6 +44,7 @@ export function createApi(deps: ApiDeps): Hono {
   registerNotes(api, deps)
   registerStats(api, deps)
   registerTags(api, deps)
+  registerUploads(api, deps)
   registerSettings(api, deps)
   registerAi(api, deps)
   registerSync(api, deps)

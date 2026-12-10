@@ -89,6 +89,8 @@ export function createApp(opts: CreateAppOptions): ChronusApp {
     fetchImpl,
     banks,
     images,
+    // 笔记图片（data/uploads）：上传接口和同步引擎共用同一个目录
+    uploadsDir: path.join(dataDir, 'uploads'),
     auto: opts.autoSync,
     endpoint: opts.githubEndpoint,
     repo: opts.githubRepo,
@@ -142,6 +144,7 @@ export function createApp(opts: CreateAppOptions): ChronusApp {
         if (!subjects.includes(subject as Subject) || !isImageName(name)) return null
         return images[subject as Subject].read(name)
       },
+      uploadsDir: path.join(dataDir, 'uploads'),
     }),
   )
 

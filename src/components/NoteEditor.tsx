@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
+import { insert } from '@milkdown/kit/utils'
 import { Crepe, CrepeFeature } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
+import { resolveUploadPath, uploadNoteImage } from '../lib/uploads'
 import styles from './NoteEditor.module.css'
 
 interface NoteEditorProps {
@@ -39,6 +41,27 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
     const root = rootRef.current!
     const previous = (teardowns.get(root) ?? Promise.resolve()).catch(() => {})
 
+    // Crepe 的图片块只管文件选择器和链接粘贴；剪贴板里的图片文件、拖进来的图片文件得自己接。
+    // 上传是异步的，完成后插在当前选区——用户多半还在框里打字，光标挪走也可接受
+    const uploadThenInsert = (file: File): void => {
+      void uploadNoteImage(file)
+        .then((path) => {
+          if (cancelled) return
+          // 行内插入：图作为行内节点并进光标所在的段落，不会把段落套段落
+          crepe?.editor.action(insert(`![](${path})`, true))
+        })
+        .catch((err: unknown) => console.error('[NoteEditor] 图片上传失败', err))
+    }
+    const onTransfer = (e: ClipboardEvent | DragEvent): void => {
+      const transfer = e instanceof DragEvent ? e.dataTransfer : e.clipboardData
+      const file = [...(transfer?.files ?? [])].find((f) => f.type.startsWith('image/'))
+      if (!file) return
+      // 捕获阶段拦下来，别让浏览器把图当正文粘进编辑器
+      e.preventDefault()
+      e.stopPropagation()
+      uploadThenInsert(file)
+    }
+
     void previous
       .then(() => {
         if (cancelled) return
@@ -46,10 +69,10 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
           root,
           defaultValue: value,
           features: {
-            // 笔记框要的是干净的写作面：图片块、拖拽块手柄、AI 块、顶栏、划词工具条都不要。
+            // 笔记框要的是干净的写作面：拖拽块手柄、AI 块、顶栏、划词工具条都不要。
             // markdown 语法直接敲（**粗体**、$x^2$），浮出来的按钮只会挡住正文。
+            // 图片块要留着：markdown 里的 ![]() 靠它渲染，文件选择器/链接粘贴的上传入口也在它。
             // CodeMirror 必须留着——LaTeX 行内编辑建立在它之上（关掉会 create 失败）
-            [CrepeFeature.ImageBlock]: false,
             [CrepeFeature.BlockEdit]: false,
             [CrepeFeature.AI]: false,
             [CrepeFeature.TopBar]: false,
@@ -58,6 +81,16 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
           featureConfigs: {
             [CrepeFeature.Placeholder]: { text: placeholder ?? '', mode: 'doc' },
             [CrepeFeature.Latex]: { katexOptions: { throwOnError: false } },
+            [CrepeFeature.ImageBlock]: {
+              // 上传完写回 markdown 的是站内相对路径（不带令牌，跟着笔记同步到哪台设备都能解析），
+              // 显示时经 proxyDomURL 补成带令牌的绝对地址
+              onUpload: uploadNoteImage,
+              inlineOnUpload: uploadNoteImage,
+              blockOnUpload: uploadNoteImage,
+              proxyDomURL: resolveUploadPath,
+              inlineUploadPlaceholderText: '或粘贴图片链接',
+              blockUploadPlaceholderText: '或粘贴图片链接',
+            },
           },
         })
         crepe.on((api) => {
@@ -66,6 +99,8 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
         })
         return crepe.create().then(() => {
           if (cancelled) return
+          root.addEventListener('paste', onTransfer, true)
+          root.addEventListener('drop', onTransfer, true)
           if (autoFocus) root.querySelector<HTMLElement>('.ProseMirror')?.focus({ preventScroll: true })
         })
       })
@@ -73,6 +108,8 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
 
     return () => {
       cancelled = true
+      root.removeEventListener('paste', onTransfer, true)
+      root.removeEventListener('drop', onTransfer, true)
       // 销毁接在前一个实例的销毁链后面，谁都不会和别人的 DOM 打架
       teardowns.set(root, previous.then(() => crepe?.destroy?.()).then(() => {}))
     }

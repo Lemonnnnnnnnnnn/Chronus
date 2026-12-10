@@ -2,6 +2,7 @@ import { Streamdown } from 'streamdown'
 import { createMathPlugin } from '@streamdown/math'
 import 'streamdown/styles.css'
 import 'katex/dist/katex.min.css'
+import { resolveNoteImages } from '../lib/uploads'
 import styles from './AnnotationPreview.module.css'
 
 const MAX_WIDTH = 420
@@ -51,9 +52,7 @@ export default function AnnotationPreview({
       onMouseEnter={onKeep}
       onMouseLeave={onLeave}
     >
-      <Streamdown plugins={{ math }} className={styles.body}>
-        {note}
-      </Streamdown>
+      <Streamdown plugins={{ math }} className={styles.body}>{resolveNoteImages(note)}</Streamdown>
     </div>
   )
 }

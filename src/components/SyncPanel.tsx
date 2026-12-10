@@ -104,10 +104,14 @@ export default function SyncPanel({ onBankChange }: { onBankChange?: () => void 
     setBusy(true)
     setMessage(null)
     try {
-      const r = await api.post<{ report: { pulled: number; pushed: number }; sync: SyncStatus }>('/api/sync/run')
+      const r = await api.post<{ report: { pulled: number; pushed: number; uploads?: { pulled: number; pushed: number } }; sync: SyncStatus }>('/api/sync/run')
       setStatus(r.sync)
-      const { pulled, pushed } = r.report
-      setMessage({ kind: 'ok', text: !pulled && !pushed ? '同步完成，各台设备的记录已经一致。' : `同步完成：推送了 ${pushed} 条，取回了 ${pulled} 条。` })
+      const { pulled, pushed, uploads } = r.report
+      const moved = [
+        pulled || pushed ? `推送了 ${pushed} 条，取回了 ${pulled} 条` : '',
+        uploads?.pushed || uploads?.pulled ? `图片传了 ${uploads.pushed} 张、收了 ${uploads.pulled} 张` : '',
+      ].filter(Boolean)
+      setMessage({ kind: 'ok', text: moved.length ? `同步完成：${moved.join('；')}。` : '同步完成，各台设备的记录已经一致。' })
     } catch (err) {
       setMessage({ kind: 'bad', text: reason(err, '同步没有成功') })
     } finally {
