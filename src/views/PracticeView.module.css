@@ -122,19 +122,6 @@
   padding: 24px 16px 40px;
 }
 
-/* 带材料的题：材料卡、题目卡，中间一道网格缝 */
-.split {
-  flex: 1;
-  width: 100%;
-  max-width: 1240px;
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(340px, 460px) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  padding: 24px 16px 40px;
-}
-
 .panelShell {
   display: flex;
   flex: 1;
@@ -146,6 +133,8 @@
   padding: 16px 16px 24px;
 }
 
+/* 统一容器：作答态和回看态共用。材料、题目、解析不再各自成卡，
+   都装在这一个容器里：外圈一整条 strong 边框，内部分割交给发丝线 */
 .panels {
   flex: 1;
   width: 100%;
@@ -155,86 +144,58 @@
      少算会让整页固定溢出几像素，多出一条页面级滚动条 */
   height: calc(100vh - 186px);
   max-height: calc(100vh - 186px);
-}
-
-.panels > [data-panel] {
-  min-width: 0;
-  padding: 0 4px;
-}
-
-.reviewPanels {
   border: 1px solid var(--line-strong);
   background: var(--surface);
-  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
+  box-shadow: var(--shadow-paper);
 }
 
-.reviewPanels > [data-panel] {
+/* 面板本体只负责分宽，留白交给容器内的面自己控制，
+   不再给卡片留 4px 缝 —— 缝隙会露出网格纸底，看起来像断线 */
+.panels > [data-panel] {
+  min-width: 0;
   padding: 0;
 }
 
-.reviewMaterial,
-.reviewQuestion,
-.reviewAnalysis {
-  height: 100%;
-  min-height: 0;
-  padding: 20px 24px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.reviewMaterial {
-  position: static;
-  max-height: 100%;
-}
-
-.reviewMaterial .materialHead,
-.reviewMaterial .materialBody {
-  padding: 0;
-}
-
-.reviewMaterial .materialHead {
-  position: static;
-}
-
-.reviewPanels .reviewHeader {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 38px;
-  padding: 0 0 12px;
-  margin: 0 0 24px;
-  border-bottom: 1px solid var(--line);
-}
-
-.reviewQuestion {
-  overflow: auto;
-}
-
-.reviewPanels .reviewAnalysis .reviewHeader {
-  border-top: 0;
-}
-
-.reviewAnalysis .exp {
-  margin-top: 0;
-}
-
+/* 容器内的三个面：无边框无投影，统一留白 20/24，保证各面头排的发丝线对齐。
+   高度吃满面板，长内容在自己的面里滚，不把旁边的面挤走 */
 .panels .material,
+.panels .question,
 .panels .analysisCol {
   position: static;
   top: auto;
   height: 100%;
   max-height: 100%;
+  padding: 20px 24px 24px;
 }
 
+/* 题目面：选项多时自己滚。旧版没有这条，长题会在容器底边被硬裁 */
+.panels .question {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 窄屏：同一个容器竖着排，面与面之间一条横向发丝线，
+   不再是带缝隙的独立卡片 */
 .stackedPanels {
   display: flex;
   flex-direction: column;
-  gap: 16px;
   width: 100%;
   max-width: 712px;
   margin: 0 auto;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-paper);
+}
+
+.stackedPanels > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.stackedPanels .material,
+.stackedPanels .question,
+.stackedPanels .analysisCol {
+  position: static;
+  padding: 20px 24px 24px;
 }
 
 .resizeHandle {
@@ -246,99 +207,51 @@
   touch-action: none;
 }
 
+/* 拖拽热区仍是 12px；平时中间是一根发丝线，悬停/拖拽时亮成朱砂并加粗到 2px */
 .resizeHandle::after {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 5px;
-  width: 2px;
-  background: var(--line-strong);
+  left: 6px;
+  width: 1px;
+  background: var(--line);
   content: "";
-  transition: background-color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    width 0.12s ease,
+    left 0.12s ease;
 }
 
 .resizeHandle:hover::after,
 .resizeHandle:focus-visible::after,
 .resizeHandle[data-separator="active"]::after {
+  left: 5px;
+  width: 2px;
   background: var(--accent);
 }
 
-/* 出答案后：材料 | 题目 | 解析 三区（无材料则题目 | 解析 两区）。解析立在自己的卡里 */
-.tri {
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(340px, 1fr);
-  max-width: none;
-}
-
-.duo {
-  grid-template-columns: minmax(0, 1fr) minmax(360px, 460px);
-}
-
+/* 解析面：纵向 flex，长内容自己滚 */
 .analysisCol {
-  position: sticky;
-  top: 74px;
-  max-height: calc(100vh - 74px - 88px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  padding: 20px 24px 24px;
-  scrollbar-width: thin;
-}
-
-.analysisCol > :first-child {
-  margin-top: 0;
-}
-
-.analysisCol .result {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-
-/* 2K 及以上：解析列放宽，别让大片纸空着 */
-@media (min-width: 1680px) {
-  .tri {
-    max-width: 1760px;
-    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(400px, 520px);
-  }
-
-  .duo {
-    max-width: 1560px;
-    grid-template-columns: minmax(0, 1fr) minmax(420px, 520px);
-  }
-}
-
-.material {
-  position: sticky;
-  top: 74px;
-  max-height: calc(100vh - 74px - 88px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
-.materialHead {
-  position: sticky;
-  top: 0;
-  padding: 16px 32px 0;
-  background: var(--surface);
-}
-
-.materialBody {
-  padding: 16px 32px 32px;
+/* 材料面：自身滚动，长材料不把题目挤走；只在窄屏堆叠时限高 */
+.material {
+  position: relative;
+  max-height: 45vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .materialText {
   color: var(--ink);
   font-size: 16px;
   line-height: 1.85;
-}
-
-.split .question {
-  width: auto;
-  max-width: none;
-  margin: 0;
-  padding: 24px 32px 32px;
 }
 
 .question {
@@ -605,6 +518,39 @@
   margin-top: 28px;
 }
 
+/* 临时重练的简单结果页：一道题没有可小结的，只给对错、用时和正确答案 */
+.drillVerdict {
+  margin-top: 20px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+}
+
+.drillOk {
+  color: var(--ok);
+}
+
+.drillBad {
+  color: var(--bad);
+}
+
+/* 超时不等同于答错，用中性色 */
+.drillNeutral {
+  color: var(--ink-2);
+}
+
+.drillAnswer {
+  margin-top: 16px;
+  font-size: 16px;
+}
+
+.drillNote {
+  margin-top: 24px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
 /* 逐题回看：每行一题，点进去看当时的作答和解析；行尾可带「重练」入口 */
 .review {
   margin-top: 48px;
@@ -715,6 +661,29 @@
   color: var(--ink);
 }
 
+/* 面头排：材料头、解析的对错行都用它，和题目 meta 同构 ——
+   头排下一条发丝线，各面内容的起始高度才能对齐。
+   border-top: 0 压掉 .result 自带的 strong 上边线，避免容器内出现双线。
+   必须写在 .result 之后：同特异性，靠源码顺序赢 */
+.faceHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  /* 收紧行高：对错字号大一号，默认行高会把头排撑到 39px，三栏发丝线就差出一像素 */
+  min-height: 38px;
+  line-height: 1.5;
+  padding: 0 0 12px;
+  margin: 0 0 24px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 解析块紧贴头排，不要再叠一层 24px */
+.analysisCol .exp {
+  margin-top: 0;
+}
+
 /* 题目栏窄的时候（回看时题目区只占三分之一）只留图标 */
 @container (max-width: 460px) {
   .drillMark span {
@@ -769,14 +738,6 @@
 }
 
 @media (max-width: 980px) {
-  .split {
-    grid-template-columns: minmax(280px, 40%) minmax(0, 1fr);
-  }
-
-  .split .question {
-    padding: 24px 24px 28px;
-  }
-
   .bar,
   .actions {
     padding-right: 32px;
@@ -785,30 +746,28 @@
 }
 
 @media (max-width: 1180px) {
-  .tri,
-  .duo {
-    display: flex;
-    flex-direction: column;
-    max-width: 712px;
-  }
-
-  .analysisCol {
-    position: static;
-    max-height: none;
-  }
-
   .panelShell {
     padding-right: 16px;
     padding-left: 16px;
   }
 
+  /* 900–1180 这段固定高度预算算不准换行后的吸底栏，容器改随内容收口；
+     材料面限高自滚，题目和解析自然流，页面整体滚动 */
   .panels {
     height: auto;
     max-height: none;
     min-height: 60vh;
   }
 
-  .panels > [data-panel] {
-    padding: 0 3px;
+  .panels .material {
+    height: auto;
+    max-height: 60vh;
+  }
+
+  .panels .question,
+  .panels .analysisCol {
+    height: auto;
+    max-height: none;
+    overflow-y: visible;
   }
 }
