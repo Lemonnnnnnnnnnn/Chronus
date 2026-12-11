@@ -160,11 +160,16 @@ export default function RichText({ html, className, field, annotations, onCreate
       setPreview(null)
     }, HOVER_HIDE_MS)
   }, [])
-  // 滚动后高亮走了，卡片留在原地会张冠李戴，直接收掉
+  // 滚动后高亮走了，卡片留在原地会张冠李戴，直接收掉。
+  // 但捕获阶段收到的事件也包括卡片自己的内部滚动（长批注要能滚着看），这种不能收
   useEffect(() => {
     if (!preview) return
-    window.addEventListener('scroll', dismissPreview, true)
-    return () => window.removeEventListener('scroll', dismissPreview, true)
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[data-annotation-preview]')) return
+      dismissPreview()
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => window.removeEventListener('scroll', onScroll, true)
   }, [preview, dismissPreview])
 
   const hasAnnotations = !!annotations
@@ -382,11 +387,20 @@ export default function RichText({ html, className, field, annotations, onCreate
   )
 }
 
-/** 旧笔记是纯文本：单独的换行补成 markdown 硬换行（行尾两空格），渲染时不会把行并成一行 */
+/**
+ * 旧笔记是纯文本：单独的换行补成 markdown 硬换行（行尾两空格），渲染时不会把行并成一行。
+ * 行尾反斜杠除外：\ + 换行本身就是硬换行（Milkdown 序列化硬换行的产物），后面再补空格
+ * 反而会把 \ 变成可见的正文（还删不干净——删掉可见的 \，底下的硬换行节点还在，下次又拼出来）。
+ * 已经被这么搞坏的行（\ 后跟了空格）顺手修复，把空格去掉让硬换行还原。
+ */
 function toMarkdown(text: string): string {
   return text
     .split('\n')
-    .map((line, i, arr) => (i < arr.length - 1 && line.trim() !== '' && !line.endsWith('  ') ? `${line}  ` : line))
+    .map((line, i, arr) => {
+      if (i >= arr.length - 1 || line.trim() === '') return line
+      if (/\\\s*$/.test(line)) return line.replace(/\s+$/, '')
+      return line.endsWith('  ') ? line : `${line}  `
+    })
     .join('\n')
 }
 

@@ -175,7 +175,12 @@ export default function AiContent({ sessionId, attempt, noteApi }: { sessionId: 
                 </span>
                 {message.role === 'assistant'
                   ? <div className={styles.markdown}>
-                      <Streamdown plugins={{ math }} isAnimating={asking && last}>
+                      {/*
+                        controls / tableMaxHeight 关掉：理由同 AnnotationPreview——工具条和限高
+                        配套的 Tailwind 类本项目没有，会按钮堆叠、高表格溢出限高容器叠住后续正文。
+                        对话区自己会滚动，表格完整排开即可；复制有每条消息自己的按钮。
+                      */}
+                      <Streamdown plugins={{ math }} isAnimating={asking && last} controls={false} tableMaxHeight={0}>
                         {textOf(message)}
                       </Streamdown>
                     </div>

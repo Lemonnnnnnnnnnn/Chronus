@@ -42,6 +42,7 @@ export default function AnnotationPreview({
   return (
     <div
       className={styles.root}
+      data-annotation-preview=""
       style={{
         left: Math.max(8, Math.min(left, vw - width - 8)),
         top: up ? above - 6 : below + 6,
@@ -52,7 +53,14 @@ export default function AnnotationPreview({
       onMouseEnter={onKeep}
       onMouseLeave={onLeave}
     >
-      <Streamdown plugins={{ math }} className={styles.body}>{resolveNoteImages(note)}</Streamdown>
+      {/*
+        controls / tableMaxHeight 都关掉：Streamdown 的表格工具条（复制/下载）和 300px 限高
+        靠 Tailwind 类配套（overflow-auto 之类），本项目没 Tailwind，开着会按钮堆叠、
+        高表格溢出限高容器跟后续正文重叠。卡片自己就能滚动，表格完整排开即可。
+      */}
+      <Streamdown plugins={{ math }} className={styles.body} controls={false} tableMaxHeight={0}>
+        {resolveNoteImages(note)}
+      </Streamdown>
     </div>
   )
 }
