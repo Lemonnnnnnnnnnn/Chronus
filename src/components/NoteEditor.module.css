@@ -3,6 +3,11 @@
  * Crepe 自带的 frame/nord 主题与「制图纸」风格不搭，所以只引它的结构样式（common/style.css），
  * 颜色/字体变量全部映射到设计 token —— 深色模式由 token 自动跟随，不需要单独写暗色覆盖。
  */
+/* 所见⇄源码切换的容器：切换按钮浮在编辑框右上角 */
+.frame {
+  position: relative;
+}
+
 .editor {
   /* 纵向 flex：让 ProseMirror 可编辑区撑满整个框（见 .milkdown .editor 的 flex:1），
      空白下半截也属于 contenteditable，点框的中间就能进入编辑 */
@@ -123,4 +128,40 @@
 .editor :global(.milkdown span[data-type='math_inline']),
 .editor :global(.milkdown .milkdown-latex-inline-edit) {
   color: var(--ink);
+}
+
+/* 源码模式：textarea 直改 markdown 原文。框样沿用 .editor（边框/底色/限高），
+   只把排版换成等宽小字，让语法字符一眼可辨 */
+.source {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
+  outline: none;
+  resize: none;
+}
+
+.modeToggle {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 3;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.modeToggle:hover,
+.modeToggle:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
 }

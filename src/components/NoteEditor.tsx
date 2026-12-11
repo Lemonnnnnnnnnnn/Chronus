@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { insert } from '@milkdown/kit/utils'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { $remark, insert } from '@milkdown/kit/utils'
 import { Crepe, CrepeFeature } from '@milkdown/crepe'
+import remarkCjkFriendly from 'remark-cjk-friendly'
 import '@milkdown/crepe/theme/common/style.css'
 import { resolveUploadPath, uploadNoteImage } from '../lib/uploads'
 import ImageLightbox from './ImageLightbox'
@@ -14,7 +15,7 @@ interface NoteEditorProps {
   className?: string
   /** 挂载后自动聚焦（批注弹层打开就要写） */
   autoFocus?: boolean
-  /** 文档变成新 markdown 源时（打字、输入规则转换） */
+  /** 文档变成新 markdown 源时（打字、输入规则转换、源码模式里编辑） */
   onChange: (markdown: string) => void
   /** 焦点离开编辑器（失焦即存） */
   onBlur: () => void
@@ -24,20 +25,80 @@ interface NoteEditorProps {
  * Milkdown Crepe 即时渲染编辑器（Typora 式）：写的是 markdown 源，看到的是排版结果，
  * 数学公式（$…$ / $$…$$）当场渲染成 KaTeX。回调放 ref 里避免闭包过期。
  *
+ * 解析端挂 cjk-friendly：CommonMark 的强调边界（flanking）规则按西文「空格分词」设计，
+ * ** 紧贴全角标点、另一侧是汉字时（**“通达”**指… 正是 LLM 的惯用写法）开不了也合不上，
+ * 被判成字面星号后序列化还会转义成 \*\* 写回库，越积越多。该扩展把 CJK 字符当词字符
+ * 参与判定，这类粗体才能成立；预览端（Streamdown）挂同一扩展，两侧判读一致。
+ * 必须在 create 前挂（gfm 同款时序，首次解析 defaultValue 时就要生效）。
+ *
+ * 右上角「源码」切换：所见⇄源码双向。源码是 textarea 直改 markdown 原文——所见即所存，
+ * 转义污染想手动清就清；切回所见时按当前源码重建编辑器。
+ *
  * 创建/销毁按容器串行（teardowns）：StrictMode 开发态会挂载→卸载→再挂载一轮，
  * 废弃的那轮在创建前就被 cancelled 拦下，一个 DOM 都不产生——不闪、不抢焦点。
  */
 const teardowns = new WeakMap<HTMLElement, Promise<void>>()
 
+const remarkCjkFriendlyPlugin = $remark('remarkCjkFriendly', () => remarkCjkFriendly)
+
 export default function NoteEditor({ value, placeholder, className, autoFocus, onChange, onBlur }: NoteEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const taRef = useRef<HTMLTextAreaElement | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
+  // 源码模式：编辑器卸下，换 textarea 直改 markdown 原文；切回所见时按最新源码重建
+  const [sourceMode, setSourceMode] = useState(false)
+  const [sourceText, setSourceText] = useState('')
+  // 下一次创建编辑器用的 markdown 源：首挂载用 value，进过源码模式后由 textarea 同步
+  const docRef = useRef(value)
+  // 从源码模式切回所见时，重建完要把焦点还给编辑器（autoFocus 之外的一次性聚焦）
+  const refocusRef = useRef(false)
+  const crepeRef = useRef<Crepe | undefined>(undefined)
   const onChangeRef = useRef(onChange)
   const onBlurRef = useRef(onBlur)
   onChangeRef.current = onChange
   onBlurRef.current = onBlur
 
+  const toggleSource = (): void => {
+    if (!sourceMode) {
+      // 进源码模式：以编辑器当前内容为准序列化成原文（含没保存的改动）；
+      // 编辑器还没建好等异常时退回上次已知的源
+      let md = docRef.current
+      try {
+        md = crepeRef.current?.getMarkdown() ?? md
+      } catch (err) {
+        console.error('[NoteEditor] 读取 markdown 失败', err)
+      }
+      docRef.current = md
+      setSourceText(md)
+      setSourceMode(true)
+      return
+    }
+    refocusRef.current = true
+    setSourceMode(false)
+  }
+
+  const onSourceChange = (e: ChangeEvent<HTMLTextAreaElement>): void => {
+    const text = e.target.value
+    docRef.current = text
+    setSourceText(text)
+    onChangeRef.current(text)
+  }
+
+  // 源码框自适应内容高：所见模式的框是内容撑高的（min/max 之间），textarea 不跟内容长的话
+  // 切过来会缩水成固定矮框。这里每次内容变化把高度涨到 scrollHeight，超过 max-height 后
+  // 由 CSS 顶住上限转内部滚动。border-box 下 scrollHeight 不含上下边框，补上否则会闪滚动条
+  useLayoutEffect(() => {
+    const ta = taRef.current
+    if (!sourceMode || !ta) return
+    ta.style.height = 'auto'
+    const cs = getComputedStyle(ta)
+    const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
+    ta.style.height = `${ta.scrollHeight + border}px`
+  }, [sourceMode, sourceText])
+
   useEffect(() => {
+    // 源码模式下编辑器不存在，无事可做；切回所见时本 effect 会重新跑
+    if (sourceMode) return
     let cancelled = false
     let crepe: Crepe | undefined
     const root = rootRef.current!
@@ -100,7 +161,7 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
         if (cancelled) return
         crepe = new Crepe({
           root,
-          defaultValue: value,
+          defaultValue: docRef.current,
           features: {
             // 笔记框要的是干净的写作面：拖拽块手柄、AI 块、顶栏、划词工具条都不要。
             // markdown 语法直接敲（**粗体**、$x^2$），浮出来的按钮只会挡住正文。
@@ -126,17 +187,23 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
             },
           },
         })
+        // 解析端挂 cjk-friendly：必须用整个 $remark 元组（含 options 切片）——只挂 .plugin
+        // 会让加载器抛 contextNotFound，create() 整体 reject（editorView 已建好所以界面看着正常，
+        // 但插件从未进入解析管道，编辑器静默回退到标准 CommonMark）
+        crepe.editor.use(remarkCjkFriendlyPlugin)
         crepe.on((api) => {
           api.markdownUpdated((_ctx, markdown) => onChangeRef.current(markdown))
           api.blur(() => onBlurRef.current())
         })
         return crepe.create().then(() => {
           if (cancelled) return
+          crepeRef.current = crepe
           root.addEventListener('paste', onTransfer, true)
           root.addEventListener('drop', onTransfer, true)
           root.addEventListener('mousedown', onMouseDown, true)
           root.addEventListener('click', onClick)
-          if (autoFocus) root.querySelector<HTMLElement>('.ProseMirror')?.focus({ preventScroll: true })
+          if (autoFocus || refocusRef.current) root.querySelector<HTMLElement>('.ProseMirror')?.focus({ preventScroll: true })
+          refocusRef.current = false
         })
       })
       .catch((err: unknown) => console.error('[NoteEditor] 创建失败', err))
@@ -147,16 +214,40 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
       root.removeEventListener('drop', onTransfer, true)
       root.removeEventListener('mousedown', onMouseDown, true)
       root.removeEventListener('click', onClick)
+      crepeRef.current = undefined
       // 销毁接在前一个实例的销毁链后面，谁都不会和别人的 DOM 打架
       teardowns.set(root, previous.then(() => crepe?.destroy?.()).then(() => {}))
     }
-    // 只随挂载创建一次；初始值变化由父组件换 key 重建
-  }, [])
+    // 随挂载创建；进出源码模式会销毁/重建。初始值变化仍由父组件换 key 重建
+  }, [sourceMode])
 
   return (
-    <>
-      <div ref={rootRef} className={[styles.editor, className].filter(Boolean).join(' ')} />
+    <div className={styles.frame}>
+      {!sourceMode && <div ref={rootRef} className={[styles.editor, className].filter(Boolean).join(' ')} />}
+      {sourceMode && (
+        <textarea
+          ref={taRef}
+          className={[styles.editor, styles.source, className].filter(Boolean).join(' ')}
+          value={sourceText}
+          onChange={onSourceChange}
+          onBlur={() => onBlurRef.current()}
+          placeholder={placeholder}
+          spellCheck={false}
+          // textarea 每次进源码模式都是新挂载，autoFocus 恰好只聚焦这一次
+          autoFocus
+          aria-label="笔记 markdown 源码"
+        />
+      )}
+      <button
+        type="button"
+        className={styles.modeToggle}
+        onClick={toggleSource}
+        aria-pressed={sourceMode}
+        title={sourceMode ? '回到所见即所得' : '编辑 markdown 源码'}
+      >
+        {sourceMode ? '所见' : '源码'}
+      </button>
       {zoom && <ImageLightbox src={zoom} onClose={() => setZoom(null)} />}
-    </>
+    </div>
   )
 }
