@@ -434,7 +434,7 @@ export default function ShenlunPracticeView() {
                                           </span>
                                         )}
                                         {q.starred && (
-                                          <span className={`${styles.badge} ${styles.badgeAccent}`}>
+                                          <span className={`${styles.badge} ${styles.badgeStar}`}>
                                             <Star size={10} fill="currentColor" aria-hidden /> 已收藏
                                           </span>
                                         )}
@@ -671,7 +671,7 @@ export default function ShenlunPracticeView() {
                           <span className={styles.badge}>材料 {q.materialRefs.join('、')}</span>
                         )}
                         {q.starred && (
-                          <span className={`${styles.badge} ${styles.badgeAccent}`}>
+                          <span className={`${styles.badge} ${styles.badgeStar}`}>
                             <Star size={10} fill="currentColor" aria-hidden /> 已收藏
                           </span>
                         )}

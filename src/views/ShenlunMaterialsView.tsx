@@ -515,7 +515,7 @@ export default function ShenlunMaterialsView() {
                     key={`${activeItem.id}-${editorRevision}`}
                     value={editContent}
                     className={styles.editorBox}
-                    placeholder="用 Markdown 整理案例、规范表达、政策表述或框架要点；可直接粘贴或拖入配图（自动压缩并随同步仓库跨设备同步）"
+                    placeholder="用 Markdown 整理素材，可直接粘贴或拖入配图…"
                     onChange={(md) => setEditContent(md)}
                     onBlur={() => void saveCurrent(editContentRef.current)}
                   />

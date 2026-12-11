@@ -322,6 +322,13 @@
 }
 
 .badgeAccent {
+  border-color: var(--ink-3);
+  background: var(--tint);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.badgeStar {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
