@@ -74,6 +74,27 @@ function hasBlanks(stemPlain: string): boolean {
 /** 引用文章结构的说法：短题干带空但有这些词，是「文章阅读的句中填空」而非逻辑填空 */
 export const PASSAGE_WORDS = /(本文|该文|文中|文意|文段|文章|这几段文字|这段文字|原文|自然段|划线|画线)/
 
+/** 资料型材料的特征：整段是数据表/多份资料，读它是在查数，不是读文章 */
+const DATA_MATERIAL = /请阅读以下资料|阅读以下资料|根据以下资料|根据下列资料|资料\d|资料[一二三四五六七八九十]/
+
+/** 题干提到资料/表格本身，说明它主动在读材料（无论材料是不是资料型） */
+const MENTIONS_DATA = /(资料|材料|表格|图表|图中|表中|如表|见图)/
+
+/**
+ * 题干与材料正文有实体重合：题干里出现材料的连续四字片段，且窗口里至少两
+ * 个汉字——「2017年」这种窗口只有 1 个汉字，资料题的年份到处都是，不算。
+ * stride 取 2 是为了不错过奇偶对齐的片段。
+ */
+function stemMentionsMaterial(stemPlain: string, materialPlain: string): boolean {
+  if (stemPlain.length < 4 || materialPlain.length < 40) return false
+  for (let i = 0; i + 4 <= stemPlain.length; i += 2) {
+    const w = stemPlain.slice(i, i + 4)
+    if ((w.match(/[一-龥]/g) ?? []).length < 2) continue
+    if (materialPlain.includes(w)) return true
+  }
+  return false
+}
+
 /** 资料分析外的超大材料组才是治理对象 */
 export function isNoiseGroup(module: string, groupSize: number): boolean {
   return module !== '资料分析' && groupSize >= NOISE_GROUP_MIN
@@ -111,6 +132,7 @@ export type MaterialKeepReason =
   | '组不大不动'
   | '人工审计保留'
   | '言语短题干保留'
+  | '资料组无关联摘除'
   | '有依赖说法'
   | '出现材料专名'
   | '言语长题干或带空'
@@ -137,10 +159,19 @@ export function decideMaterial(input: MaterialKeepInput): { keep: boolean; reaso
 
   const stem = plainText(input.stemHtml)
   if (module === '言语理解与表达') {
-    // 文章阅读：文段在材料里，题干只剩设问，必然短且无空位；短题干带空但
-    // 引用文章结构的（「根据文意…指的是 __」）是句中填空式阅读题，也要保
+    const ref = PASSAGE_WORDS.test(stem)
+    const material = plainText(input.materialHtml)
+    // 资料型材料（数据表/多份资料）的组里常粘进独立的常识题：题干短、无空位、
+    // 无文章引用，恰好落在下面的短题干保留里。资料组读的是数据不是文章，题干
+    // 与材料有实体重合（含汉字的连续四字，如「美国对中国服务贸易」）才算真读
+    // 者；零重合且不提资料/表格的当噪音摘除（广西 2019 定向选调组逐题验证）。
+    if (DATA_MATERIAL.test(material) && !ref && !MENTIONS_DATA.test(stem)) {
+      if (!stemMentionsMaterial(stem, material)) return { keep: false, reason: '资料组无关联摘除' }
+    }
+    // 文章阅读：文段在材料里，题干只剩设问，必然短；短题干带空但引用文章
+    // 结构的（「根据文意…指的是 __」）是句中填空式阅读题，也要保
     if (stem.length >= YANYU_SHORT_STEM) return { keep: false, reason: '言语长题干或带空' }
-    if (!hasBlanks(stem) || PASSAGE_WORDS.test(stem)) return { keep: true, reason: '言语短题干保留' }
+    if (!hasBlanks(stem) || ref) return { keep: true, reason: '言语短题干保留' }
     return { keep: false, reason: '言语长题干或带空' }
   }
 

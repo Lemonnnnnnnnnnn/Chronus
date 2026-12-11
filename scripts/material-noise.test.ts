@@ -72,6 +72,40 @@ test('言语：短题干保留，长题干与逻辑填空摘除', () => {
   )
 })
 
+test('言语：资料型材料组里粘进来的独立常识题摘除，真读者保留', () => {
+  const data = '<p>请阅读以下资料，回答第46至50题。资料1：2017年中国对美国主要进出口商品（亿美元）</p>'
+  // 粘进资料组的独立常识题：与材料零重合 → 摘
+  assert.equal(
+    decideMaterial({ ...synth('<p>关于抗日战争，下列认识不正确的是（ ）。</p>', '', '', data), module: '言语理解与表达' }).keep,
+    false,
+  )
+  // 真读者：题干引用了材料里的实体 → 保留
+  assert.equal(
+    decideMaterial({ ...synth('<p>2017年中国对美国服务贸易年度顺差扩大了（ ）倍。</p>', '', '', data), module: '言语理解与表达' }).keep,
+    true,
+  )
+  // 题干主动提到资料 → 保留（fail-safe）
+  assert.equal(
+    decideMaterial({ ...synth('<p>能够从上述资料中推出的是：</p>', '', '', data), module: '言语理解与表达' }).keep,
+    true,
+  )
+})
+
+test('言语：资料组的年份不算实体重合', () => {
+  const data = '<p>请阅读以下资料，回答第46至50题。资料1：2017年中国对美国主要进出口商品（亿美元）</p>'
+  // 纯年份窗口不算实体重合：「2017年10月」这种资料题年份到处都是
+  const q = synth('<p>某法自2017年10月1日起施行。根据该法有关规定，下列做法正确的是：</p>', '', '', data)
+  assert.equal(decideMaterial({ ...q, module: '言语理解与表达' }).keep, false)
+})
+
+test('言语：文章（非资料型）材料的组不受资料规则影响', () => {
+  const prose = `<p>${'丙'.repeat(200)}</p>`
+  assert.equal(
+    decideMaterial({ ...synth('<p>填入文中画横线处最恰当的是：</p>', '', '', prose), module: '言语理解与表达' }).keep,
+    true,
+  )
+})
+
 test('锚点提取：人名、机构名（含去首字变体）、书名号', () => {
   const anchors = materialAnchors('<p>面前，市水利局局长黄某依据《某市防汛条例》组织抢险。</p>')
   assert.ok(anchors.includes('黄某'))
