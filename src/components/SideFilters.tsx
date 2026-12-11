@@ -3,10 +3,20 @@ import { DURATIONS } from '../../shared/duration'
 import type { AttemptFacets, BankInfo, TagInfo } from '../../shared/types'
 import { ALL, facet, shown, type QuestionFilter } from '../lib/filters'
 import { formatCount } from '../lib/format'
+import { useMemo } from 'react'
 import styles from './QuestionList.module.css'
 
 export type { QuestionFilter }
 export { EMPTY_FILTER } from '../lib/filters'
+
+/** 标签条目按名字聚合：侧栏按标签名筛（不分大类），同名跨大类的条目合并计数 */
+function aggregateTags(entries: TagInfo[]): TagInfo[] {
+  const counts = new Map<string, number>()
+  for (const t of entries) counts.set(t.tag, (counts.get(t.tag) ?? 0) + t.count)
+  return [...counts.entries()]
+    .map(([tag, count]) => ({ tag, module: '', count }))
+    .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1))
+}
 
 /** 题型格子与范围条 chip 共用的选项 */
 export const QTYPES = [
@@ -41,6 +51,8 @@ export default function SideFilters({
   tags?: TagInfo[] | null
 }) {
   const categories = bank?.modules.filter((m) => value.modules.includes(m.module)).flatMap((m) => m.categories) ?? []
+  // 服务端的条目按（大类, 名字）分，侧栏只看名字
+  const tagOptions = useMemo(() => (tags ? aggregateTags(tags) : null), [tags])
 
   // 换了模块，就不再属于这些模块的大类去掉
   const changeModules = (next: string[]) => {
@@ -84,7 +96,7 @@ export default function SideFilters({
           options={[{ value: ALL, label: '不限' }, ...categories.map((c) => ({ value: c.category, label: c.category }))]}
         />
       </div>
-      {tags && tags.length > 0 && (
+      {tagOptions && tagOptions.length > 0 && (
         <div>
           <span className={styles.sideLabel}>标签</span>
           <Cells
@@ -94,7 +106,7 @@ export default function SideFilters({
             label="标签"
             value={shown(value.tags)}
             onChange={(next) => onChange({ ...value, tags: facet(value.tags)(next) })}
-            options={[{ value: ALL, label: '不限' }, ...tags.map((t) => ({ value: t.tag, label: t.tag, hint: formatCount(t.count) }))]}
+            options={[{ value: ALL, label: '不限' }, ...tagOptions.map((t) => ({ value: t.tag, label: t.tag, hint: formatCount(t.count) }))]}
           />
         </div>
       )}

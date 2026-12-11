@@ -289,6 +289,26 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       CREATE INDEX question_tags_tag ON question_tags (tag) WHERE deleted = 0;
     `,
   },
+  {
+    id: 13,
+    name: 'tag-module',
+    // 标签按大类（题库一级模块：判断推理、资料分析……）隔离：打标补全只列同大类的标签。
+    // module 存在标签行上：附着行打标时盖题目的 module，之后只能靠「归类」整体搬家；
+    // '' = 未归类，只出现在标签管理里，不进任何打标补全。二级模块暂不隔离，不参与。
+    // 存量行按作答/会话清单里冗余的模块回填（两处都来自题库，作答优先）；池行没有题可查，留空待归类。
+    // updated_at 拨到迁移时刻：回填结果要随同步散到其他设备（迁移 8 同款做法）。
+    sql: `
+      ALTER TABLE question_tags ADD COLUMN module TEXT NOT NULL DEFAULT '';
+      UPDATE question_tags SET
+        module = COALESCE(
+          (SELECT a.module FROM attempts a WHERE a.qid = question_tags.qid AND a.deleted = 0 AND a.module IS NOT NULL AND a.module != '' LIMIT 1),
+          (SELECT s.module FROM session_questions s WHERE s.qid = question_tags.qid AND s.deleted = 0 AND s.module IS NOT NULL AND s.module != '' LIMIT 1),
+          module
+        ),
+        updated_at = CAST(strftime('%s','now') AS INTEGER) * 1000
+      WHERE qid != '' AND module = '';
+    `,
+  },
 ]
 
 export function migrate(db: DatabaseSync): void {

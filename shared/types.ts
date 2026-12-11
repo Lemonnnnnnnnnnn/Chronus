@@ -175,9 +175,11 @@ export interface AttemptRecord {
   answeredAt: number
 }
 
-/** 一个标签和它的使用数：侧栏筛选、打标时的补全列表用 */
+/** 一个标签在某个大类下的使用数。标签管理按大类分组展示，打标补全只列同大类的选项 */
 export interface TagInfo {
   tag: string
+  /** 标签所属大类（题库一级模块：判断推理、资料分析……）；'' = 未归类，只出现在标签管理里 */
+  module: string
   count: number
 }
 

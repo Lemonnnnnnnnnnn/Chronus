@@ -1,4 +1,5 @@
-/* 标签管理：标题行（标题居左、「＋ 新增」居右），下面一排可以换行的标签 chip；点 chip 改名，× 删除。发丝线、无圆角 */
+/* 标签管理：标题行（标题居左、「＋ 新增」居右），下面按大类分组：组头发丝线分隔，
+组内一排可以换行的标签 chip；点名字改名，点「归类」撞大类，× 删除。无圆角 */
 .wrap {
   display: flex;
   flex-direction: column;
@@ -18,6 +19,43 @@
   font-weight: 600;
   line-height: 1.6;
   color: var(--ink);
+}
+
+/* ---------- 分组：一个大类一段，组头比组间留白更紧凑 ---------- */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.groupHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.hint {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .flow {
@@ -74,6 +112,23 @@
   color: var(--bad);
 }
 
+/* 「归类」：和 × 同款的安静图标钮，悬停给朱砂色（可点击态才用强调色） */
+.classify {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+}
+
+.classify:hover {
+  color: var(--accent);
+}
+
 /* 两步确认：整枚 chip 变红，名字换成「确认删除？」 */
 .danger,
 .danger:hover {
@@ -107,6 +162,34 @@
 
 .input:focus {
   outline: none;
+}
+
+/* 归类中的 chip：原地变成一个大类下拉，选中即挪 */
+.select {
+  height: 26px;
+  max-width: 220px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.select:focus {
+  outline: none;
+}
+
+/* 标题行新增里的大类下拉：安静款（发丝线边框） */
+.moduleSelect {
+  height: 26px;
+  max-width: 160px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
 }
 
 .note {

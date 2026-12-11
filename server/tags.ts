@@ -8,6 +8,12 @@ import type { TagInfo } from '../shared/types'
  * 不扩大练习池、不改变出题逻辑，和收藏、错题本那些「标记」是两回事。
  * 打标入口在答题页 / 回看页；没答过的题也能打（和收藏一样）。
  * 随做题记录同步（id = qid + ':' + tag，一行一条记录，多设备按 updated_at 新者胜）。
+ *
+ * 标签按「大类」（题库一级模块：判断推理、资料分析……）隔离：给一道题打标时，
+ * 补全只列同一大类的标签，别的题看不到不相干的技术词；二级模块（图形推理这种）暂不隔离。
+ * 标签所属大类记在 module 列上：附着行打标时盖题目的 module，之后只能靠标签管理里的
+ * 「归类」整体搬家（见 classifyTag）；module = '' 是未归类，只出现在标签管理里，
+ * 不进任何打标补全。侧栏按标签名筛选不分大类（一个名字筛所有挂着它的题）。
  */
 
 /** 一道题最多挂几个标签、标签最长多少字。防手滑的上限，不是产品规则 */
@@ -54,52 +60,80 @@ export function tagsOfMany(db: DatabaseSync, qids: string[]): Map<string, string
   return out
 }
 
-/** 所有在用的标签和数目：用得多的在前，同数按字典序。侧栏筛选、打标补全都用它。
- *  只在标签池里（还没挂到任何题上，见 addTag）的标签也列出，数目是 0 */
-export function allTags(db: DatabaseSync): TagInfo[] {
-  return rows<{ tag: string; count: number }>(
+/**
+ * 标签条目：一行 = 一个（大类, 名字）组合的使用数。同名标签可以分属不同大类（各自独立），
+ * 所以同一名字可能出现多行。不带 module：全部条目（标签管理按大类分组展示）；
+ * 带 module：只列这个大类的（打标补全的选项池）。
+ * 只在标签池里（还没挂到任何题上，见 addTag）的条目也列出，数目是 0。
+ */
+export function allTags(db: DatabaseSync, module?: string): TagInfo[] {
+  if (module !== undefined) {
+    return rows<TagInfo>(
+      db,
+      `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
+         FROM question_tags WHERE deleted = 0 AND module = ? GROUP BY tag
+        ORDER BY count DESC, tag`,
+      module,
+    )
+  }
+  return rows<TagInfo>(
     db,
-    `SELECT tag, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
-       FROM question_tags WHERE deleted = 0 GROUP BY tag ORDER BY count DESC, tag`,
+    `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
+       FROM question_tags WHERE deleted = 0 GROUP BY tag, module
+      ORDER BY count DESC, tag`,
   )
 }
 
 /**
- * 新增一个标签：建一条「池行」（qid = ''，还没挂到任何题上），先让它出现在补全和筛选里，
- * 之后在哪道题上打标时才生成真实的题行。已有同名标签（不管挂没挂题）就不重复建。
+ * 新增一个标签条目：建一条「池行」（qid = ''，还没挂到任何题上），先让它出现在
+ * 对应大类的补全和标签管理里，之后在哪道题上打标时才生成真实的题行。
+ * 池行全局一行一名（id = ':' + 名字）：别的.module 里已有同名池行时，把它挪到这次要的大类——
+ * 池行只是「打算用」的占位（数目恒为 0），最新一次的归属意图说了算；附着行不受影响。
  */
 export function addTag(
   db: DatabaseSync,
   tag: string,
+  module = '',
   /** 测试里注入，好构造先后 */
   now: number = Date.now(),
 ): { tag: string; existed: boolean } {
   const [name] = normalizeTags([tag])
   if (!name) throw new Error('empty tag')
-  const exists = row<{ n: number }>(db, 'SELECT 1 AS n FROM question_tags WHERE tag = ? AND deleted = 0', name)
+  const exists = row<{ n: number }>(
+    db,
+    'SELECT 1 AS n FROM question_tags WHERE tag = ? AND module = ? AND deleted = 0',
+    name,
+    module,
+  )
   if (exists) return { tag: name, existed: true }
+  // 科目目前只有行测有题库，池行先都记行测；申论标签池到时候按科目拆
   db.prepare(
-    'INSERT INTO question_tags (id, qid, tag, subject, created_at, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?, 0)',
-  ).run(`:${name}`, '', name, 'xingce', now, now)
+    `INSERT INTO question_tags (id, qid, tag, subject, module, created_at, updated_at, deleted)
+     VALUES (?, '', ?, 'xingce', ?, ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET deleted = 0, module = excluded.module, updated_at = excluded.updated_at`,
+  ).run(`:${name}`, name, module, now, now)
   return { tag: name, existed: false }
 }
 
 /**
- * 全局改名：每条 (qid, from) 都变成 (qid, to)。同步的记录按 id（qid:tag）走，
+ * 大类内全局改名：这个大类里每条 (qid, from) 都变成 (qid, to)。同步的记录按 id（qid:tag）走，
  * 主键不能变，所以改名写成「旧行软删 + 新行落位」两条记录，别的设备并进来才不会残留旧标签。
- * 目标标签在同一题上已存在时，旧行软删就够了——两个标签合并成一个。
+ * 目标标签在同一题上已存在时（不管它属于哪个大类——同题同名单行），旧行软删就够了，两个标签合并成一个。
+ * 池行撞上别的.module 的同名池行时，落位语句原地征用（挪到本大类），和 addTag 同一条规矩。
  */
 export function renameTag(
   db: DatabaseSync,
   from: string,
   to: string,
+  module = '',
   /** 测试里注入，好构造先后 */
   now: number = Date.now(),
 ): { renamed: number; merged: number } {
   const source = rows<{ id: string; qid: string; subject: string; created_at: number }>(
     db,
-    'SELECT id, qid, subject, created_at FROM question_tags WHERE tag = ? AND deleted = 0',
+    'SELECT id, qid, subject, created_at FROM question_tags WHERE tag = ? AND module = ? AND deleted = 0',
     from,
+    module,
   )
   let renamed = 0
   let merged = 0
@@ -108,8 +142,9 @@ export function renameTag(
     const hasTarget = db.prepare('SELECT 1 AS n FROM question_tags WHERE qid = ? AND tag = ? AND deleted = 0')
     const retire = db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0')
     const place = db.prepare(
-      `INSERT INTO question_tags (id, qid, tag, subject, created_at, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?, 0)
-       ON CONFLICT(id) DO UPDATE SET deleted = 0, updated_at = excluded.updated_at`,
+      `INSERT INTO question_tags (id, qid, tag, subject, module, created_at, updated_at, deleted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(id) DO UPDATE SET deleted = 0, module = excluded.module, updated_at = excluded.updated_at`,
     )
     for (const r of source) {
       retire.run(now, r.id)
@@ -118,7 +153,7 @@ export function renameTag(
         continue
       }
       // created_at 保留：界面按添加顺序排，改名不打乱
-      place.run(`${r.qid}:${to}`, r.qid, to, r.subject, r.created_at, now)
+      place.run(`${r.qid}:${to}`, r.qid, to, r.subject, module, r.created_at, now)
       renamed++
     }
     db.exec('COMMIT')
@@ -129,21 +164,51 @@ export function renameTag(
   return { renamed, merged }
 }
 
-/** 全局删除一个标签：所有在用的行软删，留删除记录随同步走 */
-export function deleteTag(db: DatabaseSync, tag: string, now: number = Date.now()): number {
+/**
+ * 全局删除一个标签条目：这个大类里所有在用的行软删，留删除记录随同步走。
+ * 别的大类里的同名标签是独立条目，不受影响。
+ */
+export function deleteTag(db: DatabaseSync, tag: string, module = '', now: number = Date.now()): number {
   return Number(
-    db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE tag = ? AND deleted = 0').run(now, tag).changes,
+    db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE tag = ? AND module = ? AND deleted = 0')
+      .run(now, tag, module)
+      .changes,
+  )
+}
+
+/**
+ * 归类：把一个标签条目（某大类下的同名标签，含池行）整体挪到另一个大类。
+ * 原地改 module：id（qid:tag）不变，同步层按同一行覆盖，别的设备收到的是普通更新；
+ * 挪过去撞上目标大类的同名条目时自动合并成一条（同题同名单行，行之间不打架）。
+ * 未归类（module = ''）的存量标签和放错大类的标签都靠它归队。
+ */
+export function classifyTag(
+  db: DatabaseSync,
+  tag: string,
+  from: string,
+  to: string,
+  /** 测试里注入，好构造先后 */
+  now: number = Date.now(),
+): number {
+  if (from === to) return 0
+  return Number(
+    db.prepare('UPDATE question_tags SET module = ?, updated_at = ? WHERE tag = ? AND module = ? AND deleted = 0')
+      .run(to, now, tag, from)
+      .changes,
   )
 }
 
 /**
  * 整体设置一道题的标签：没提到的删掉（软删，留删除记录随同步走），新来的加上。
- * 重新加回以前删过的标签：复活那行，created_at 还记第一次的时间。
+ * module 是这道题的大类（服务端从题库解析），新行和复活的行都盖它。
+ * 重新加回以前删过的标签：复活那行，created_at 还记第一次的时间；
+ * 还挂着的行不动 module——归类过的标签不能被一次普通的保存改回去。
  */
 export function setTags(
   db: DatabaseSync,
   qid: string,
   subject: string,
+  module: string,
   tags: string[],
   /** 测试里注入，好构造先后 */
   now: number = Date.now(),
@@ -159,12 +224,16 @@ export function setTags(
   db.exec('BEGIN')
   try {
     const upsert = db.prepare(
-      `INSERT INTO question_tags (id, qid, tag, subject, created_at, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?, 0)
-       ON CONFLICT(id) DO UPDATE SET deleted = 0, updated_at = excluded.updated_at`,
+      `INSERT INTO question_tags (id, qid, tag, subject, module, created_at, updated_at, deleted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(id) DO UPDATE SET
+         deleted = 0,
+         updated_at = excluded.updated_at,
+         module = CASE WHEN question_tags.deleted = 1 THEN excluded.module ELSE question_tags.module END`,
     )
     for (const tag of want) {
       const prev = have.get(tag)
-      upsert.run(prev ? prev.id : `${qid}:${tag}`, qid, tag, subject, prev?.created_at ?? now, now)
+      upsert.run(prev ? prev.id : `${qid}:${tag}`, qid, tag, subject, module, prev?.created_at ?? now, now)
     }
     const remove = db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0')
     for (const [tag, r] of have) if (!want.includes(tag)) remove.run(now, r.id)

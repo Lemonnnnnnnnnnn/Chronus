@@ -1,34 +1,59 @@
-import { useEffect, useRef, useState } from 'react'
-import { Plus, X } from 'lucide-react'
-import type { TagInfo } from '../../shared/types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FolderInput, Plus, X } from 'lucide-react'
+import type { BankInfo, TagInfo } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import styles from './TagManager.module.css'
 
+/** 一个标签条目 = （大类, 名字）；大类 '' = 未归类 */
+type Entry = TagInfo
+
 /**
- * 标签管理（chip 形式）：每个标签一枚 chip，点 chip 改名，点 × 删除（再点一次确认）。
- * 末尾的「＋ 新增」往标签池里建一个还没挂题的标签（打标时就能选到）。
- * 都是全局操作：改名撞上已有标签时两边的题合并；随做题记录同步。
+ * 标签管理（按大类分组）：标签按题库一级模块（判断推理、资料分析……）隔离，
+ * 打标补全只列同大类的标签，这里就是它们各自的池子。每组一枚枚 chip：
+ * 点名字改名（只在本大类内，撞上已有标签就合并），点「归类」挪到别的大类，点 × 删除（再点一次确认）。
+ * 「＋ 新增」往池子里建一个还没挂题的标签：组头的建在本组大类，标题行的可选大类。
+ * 未归类的条目（存量没回填上的）不出现在任何打标补全里，归好类才进池。
+ * 都是全局操作，随做题记录同步。
  */
 export default function TagManager() {
-  const [tags, setTags] = useState<TagInfo[] | null>(null)
-  const [renaming, setRenaming] = useState<string | null>(null)
+  const [tags, setTags] = useState<Entry[] | null>(null)
+  /** 题库里有的大类（按题库顺序）：分组、归类下拉都用它 */
+  const [modules, setModules] = useState<string[]>([])
+  /** 正在改名 / 确认删除 / 归类的条目 */
+  const [renaming, setRenaming] = useState<Entry | null>(null)
+  const [confirming, setConfirming] = useState<Entry | null>(null)
+  const [classifying, setClassifying] = useState<Entry | null>(null)
+  /** 正在新增：module = null 是标题行的（大类用下拉选），string 是组头的（固定本组大类） */
+  const [adding, setAdding] = useState<{ module: string | null } | null>(null)
+  const [addModule, setAddModule] = useState('')
   const [draft, setDraft] = useState('')
-  const [confirming, setConfirming] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
   // 新增输入框的开关镜像成 ref：Esc 取消后失焦触发的 create() 要能知道已取消（state 闭包是旧的）
   const addingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const load = (): void => {
-    api.get<{ tags: TagInfo[] }>('/api/tags').then(
+    api.get<{ tags: Entry[] }>('/api/tags').then(
       (r) => setTags(r.tags),
       (err: unknown) => setError(describeError(err)),
     )
   }
 
-  useEffect(load, [])
+  useEffect(() => {
+    load()
+    api.get<{ banks: Record<string, BankInfo> }>('/api/bank').then(
+      (r) => {
+        // 两科目的大类按题库顺序合并去重（现在只有行测有库）
+        const list: string[] = []
+        for (const bank of Object.values(r.banks)) {
+          for (const m of bank.modules) if (!list.includes(m.module)) list.push(m.module)
+        }
+        setModules(list)
+      },
+      () => {},
+    )
+  }, [])
 
   // 两步确认的「确认删除」三秒后自动退回
   useEffect(() => {
@@ -37,9 +62,28 @@ export default function TagManager() {
     return () => window.clearTimeout(t)
   }, [confirming])
 
-  const startRename = (tag: string): void => {
-    setRenaming(tag)
-    setDraft(tag)
+  const sameEntry = (a: Entry | null, b: Entry): boolean => a !== null && a.tag === b.tag && a.module === b.module
+
+  /** 分好的组：题库大类的按题库顺序，题库里没有的遗留大类随后，未归类垫底；空组不出 */
+  const groups = useMemo(() => {
+    const byModule = new Map<string, Entry[]>()
+    for (const t of tags ?? []) {
+      const list = byModule.get(t.module)
+      if (list) list.push(t)
+      else byModule.set(t.module, [t])
+    }
+    const known = new Set(modules)
+    const out = modules.filter((m) => byModule.has(m))
+    out.push(...[...byModule.keys()].filter((m) => m !== '' && !known.has(m)))
+    if (byModule.has('')) out.push('')
+    return out
+  }, [tags, modules])
+
+  const entriesOf = (module: string): Entry[] => (tags ?? []).filter((t) => t.module === module)
+
+  const startRename = (entry: Entry): void => {
+    setRenaming(entry)
+    setDraft(entry.tag)
     setConfirming(null)
     requestAnimationFrame(() => inputRef.current?.select())
   }
@@ -47,28 +91,37 @@ export default function TagManager() {
   const saveRename = async (): Promise<void> => {
     if (!renaming) return
     const to = draft.trim()
-    if (!to || to === renaming) {
-      setRenaming(null)
-      return
-    }
+    const from = renaming
+    setRenaming(null)
+    if (!to || to === from.tag) return
     try {
-      await api.put('/api/tags', { from: renaming, to })
-      setRenaming(null)
+      await api.put('/api/tags', { from: from.tag, to, module: from.module })
       load()
     } catch (err: unknown) {
       setError(describeError(err))
     }
   }
 
-  const remove = async (tag: string): Promise<void> => {
+  const remove = async (entry: Entry): Promise<void> => {
     // 两步：第一下记下来，再点同一个才真删
-    if (confirming !== tag) {
-      setConfirming(tag)
+    if (!sameEntry(confirming, entry)) {
+      setConfirming(entry)
       return
     }
     setConfirming(null)
     try {
-      await api.del(`/api/tags?tag=${encodeURIComponent(tag)}`)
+      await api.del(`/api/tags?tag=${encodeURIComponent(entry.tag)}&module=${encodeURIComponent(entry.module)}`)
+      load()
+    } catch (err: unknown) {
+      setError(describeError(err))
+    }
+  }
+
+  const move = async (entry: Entry, to: string): Promise<void> => {
+    setClassifying(null)
+    if (to === entry.module) return
+    try {
+      await api.put('/api/tags/classify', { tag: entry.tag, from: entry.module, to })
       load()
     } catch (err: unknown) {
       setError(describeError(err))
@@ -77,23 +130,31 @@ export default function TagManager() {
 
   const create = async (): Promise<void> => {
     if (!addingRef.current) {
-      setAdding(false)
+      setAdding(null)
       return
     }
     addingRef.current = false
     const name = draft.trim()
-    if (!name) {
-      setAdding(false)
-      return
-    }
+    const module = adding?.module ?? addModule
+    setAdding(null)
+    if (!name) return
     try {
-      await api.post('/api/tags', { tag: name })
-      setAdding(false)
+      await api.post('/api/tags', { tag: name, module })
       setDraft('')
       load()
     } catch (err: unknown) {
       setError(describeError(err))
     }
+  }
+
+  const openAdd = (module: string | null): void => {
+    setAdding({ module })
+    setAddModule('')
+    addingRef.current = true
+    setRenaming(null)
+    setConfirming(null)
+    setClassifying(null)
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   if (error)
@@ -108,9 +169,11 @@ export default function TagManager() {
       <div className={styles.wrap}>
         <div className={styles.head}>
           <h1 className={styles.title}>标签</h1>
-          {addChip()}
+          {addChip(null)}
         </div>
-        <p className={styles.note}>还没有标签。点「＋ 新增」建一个，或者出对错后在题目栏点「标签」或按 T。</p>
+        <p className={styles.note}>
+          还没有标签。点「＋ 新增」建一个（选好大类），或者出对错后在题目栏点「标签」或按 T——打上的标签会归进那道题的大类。
+        </p>
       </div>
     )
 
@@ -118,69 +181,137 @@ export default function TagManager() {
     <div className={styles.wrap}>
       <div className={styles.head}>
         <h1 className={styles.title}>标签</h1>
-        {addChip()}
+        {addChip(null)}
       </div>
-      <div className={styles.flow}>
-        {tags.map((t) =>
-        renaming === t.tag ? (
-          <span key={t.tag} className={styles.editChip}>
-            <input
-              ref={inputRef}
-              className={styles.input}
-              value={draft}
-              maxLength={40}
-              spellCheck={false}
-              aria-label={`改名 ${t.tag}`}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  void saveRename()
-                } else if (e.key === 'Escape') {
-                  e.stopPropagation()
-                  setRenaming(null)
-                }
-              }}
-              onBlur={() => void saveRename()}
-            />
-          </span>
-        ) : (
-          <span key={t.tag} className={`${styles.chip}${confirming === t.tag ? ` ${styles.danger}` : ''}`}>
-            <button
-              type="button"
-              className={styles.name}
-              title={confirming === t.tag ? '再点一次确认删除' : `点击改名 ${t.tag}`}
-              onClick={() => (confirming === t.tag ? void remove(t.tag) : startRename(t.tag))}
-            >
-              {confirming === t.tag ? '确认删除？' : t.tag}
-              <span className={styles.count}>{t.count}</span>
-            </button>
-            <button
-              type="button"
-              className={styles.x}
-              aria-label={`删除标签 ${t.tag}`}
-              title={confirming === t.tag ? '再点一次确认删除' : '删除标签'}
-              onClick={() => void remove(t.tag)}
-            >
-              <X size={10} strokeWidth={2} aria-hidden />
-            </button>
-          </span>
-        ),
-      )}
+      <div className={styles.groups}>
+        {groups.map((module) => (
+          <section key={module || '未归类'} className={styles.group}>
+            <div className={styles.groupHead}>
+              <h2 className={styles.groupTitle}>{module || '未归类'}</h2>
+              {module !== '' && addChip(module)}
+            </div>
+            {module === '' && (
+              <p className={styles.hint}>未归类的标签不出现在打标时的选项里，点「归类」归到大类后才能选到。</p>
+            )}
+            <div className={styles.flow}>
+              {entriesOf(module).map((t) =>
+                sameEntry(renaming, t) ? (
+                  <span key={`${t.module}:${t.tag}`} className={styles.editChip}>
+                    <input
+                      ref={inputRef}
+                      className={styles.input}
+                      value={draft}
+                      maxLength={40}
+                      spellCheck={false}
+                      aria-label={`改名 ${t.tag}`}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void saveRename()
+                        } else if (e.key === 'Escape') {
+                          e.stopPropagation()
+                          setRenaming(null)
+                        }
+                      }}
+                      onBlur={() => void saveRename()}
+                    />
+                  </span>
+                ) : sameEntry(classifying, t) ? (
+                  // 归类中：chip 原地变成大类下拉，选中即挪；Esc / 点别处取消
+                  <select
+                    key={`${t.module}:${t.tag}`}
+                    className={styles.select}
+                    value={t.module}
+                    autoFocus
+                    aria-label={`归类 ${t.tag}`}
+                    onChange={(e) => void move(t, e.target.value)}
+                    onBlur={() => setClassifying(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation()
+                        setClassifying(null)
+                      }
+                    }}
+                  >
+                    <option value={t.module}>{t.module || '未归类'}</option>
+                    {modules
+                      .filter((m) => m !== t.module)
+                      .map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    {t.module !== '' && <option value="">未归类</option>}
+                  </select>
+                ) : (
+                  <span
+                    key={`${t.module}:${t.tag}`}
+                    className={`${styles.chip}${sameEntry(confirming, t) ? ` ${styles.danger}` : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className={styles.name}
+                      title={sameEntry(confirming, t) ? '再点一次确认删除' : `点击改名 ${t.tag}`}
+                      onClick={() => (sameEntry(confirming, t) ? void remove(t) : startRename(t))}
+                    >
+                      {sameEntry(confirming, t) ? '确认删除？' : t.tag}
+                      <span className={styles.count}>{t.count}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.classify}
+                      aria-label={`归类 ${t.tag}`}
+                      title={sameEntry(confirming, t) ? '再点一次确认删除' : '归类到别的大类'}
+                      onClick={() => {
+                        setConfirming(null)
+                        setClassifying(t)
+                      }}
+                    >
+                      <FolderInput size={10} strokeWidth={2} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.x}
+                      aria-label={`删除标签 ${t.tag}`}
+                      title={sameEntry(confirming, t) ? '再点一次确认删除' : '删除标签'}
+                      onClick={() => void remove(t)}
+                    >
+                      <X size={10} strokeWidth={2} aria-hidden />
+                    </button>
+                  </span>
+                ),
+              )}
+              {adding?.module === module && addInput()}
+            </div>
+          </section>
+        ))}
       </div>
     </div>
   )
 
-  /** 标题行右边的「＋ 新增」：点开一个小输入框，回车/失焦创建（已存在就静默不动） */
-  function addChip() {
-    return adding ? (
+  /** 「＋ 新增」：标题行的（module = null，大类用下拉选）和组头的（固定本组）共用一套输入框状态，
+   *  但只有点开的那一枚变成输入框 */
+  function addChip(module: string | null) {
+    if (adding?.module === module) return addInput()
+    return (
+      <button type="button" className={styles.addChip} onClick={() => openAdd(module)}>
+        <Plus size={11} strokeWidth={1.75} aria-hidden />
+        <span>新增</span>
+      </button>
+    )
+  }
+
+  /** 新增输入框：组头的只有名字；标题行的名字旁边带一个大类下拉（默认未归类） */
+  function addInput() {
+    return (
       <span className={styles.editChip}>
         <input
           ref={inputRef}
           className={styles.input}
           value={draft}
           maxLength={40}
-          placeholder="标签名，回车创建"
+          placeholder={adding?.module !== null ? '标签名，回车创建' : '标签名'}
           spellCheck={false}
           aria-label="新增标签"
           onChange={(e) => setDraft(e.target.value)}
@@ -191,30 +322,35 @@ export default function TagManager() {
             } else if (e.key === 'Escape') {
               e.stopPropagation()
               addingRef.current = false
-              setAdding(false)
+              setAdding(null)
               setDraft('')
             }
           }}
           onBlur={() => void create()}
         />
+        {adding?.module === null && (
+          <select
+            className={styles.moduleSelect}
+            value={addModule}
+            aria-label="新标签的大类"
+            title="标签归到哪个大类；未归类的打标时选不到"
+            onChange={(e) => setAddModule(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void create()
+              }
+            }}
+          >
+            <option value="">未归类</option>
+            {modules.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        )}
       </span>
-    ) : (
-      <button
-        type="button"
-        className={styles.addChip}
-        title="新建一个还没挂题的标签（打标时可选到）"
-        onClick={() => {
-          setConfirming(null)
-          setRenaming(null)
-          setDraft('')
-          addingRef.current = true
-          setAdding(true)
-          requestAnimationFrame(() => inputRef.current?.focus())
-        }}
-      >
-        <Plus size={12} strokeWidth={1.75} aria-hidden />
-        新增
-      </button>
     )
   }
 }

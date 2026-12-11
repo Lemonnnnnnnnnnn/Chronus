@@ -913,7 +913,15 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
             {typeTag}
             {[question.region, question.year].filter(Boolean).join(' · ')}
             {/* 自定义标签：纯筛选项。作答中不亮出来——看见标签名等于提示（见 marksVisible） */}
-            {marksVisible && <TagEditor qid={qid} onError={setError} focusRef={tagFocusRef} />}
+            {/* 大类传给补全：标签按大类隔离，只列同大类的（见 TagEditor） */}
+            {marksVisible && (
+              <TagEditor
+                qid={qid}
+                module={question?.module ?? meta?.module ?? ''}
+                onError={setError}
+                focusRef={tagFocusRef}
+              />
+            )}
           </span>
           <span className={styles.metaRight}>
             {/* 临时重练：和收藏、停练并排的安静开关，只有回看态有；重练里不嵌套 */}

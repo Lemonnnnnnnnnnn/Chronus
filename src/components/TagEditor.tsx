@@ -8,15 +8,19 @@ import styles from './TagEditor.module.css'
 /**
  * 一道题的自定义标签：纯筛选维度（错题本、收藏、作答记录按它筛），不是收藏那种标记。
  * 答题页、回看页都能打；没答过的题也能打。搜索选用：输入框列出已有标签（键盘上下选、回车/点击采用），
- * 没有完全对应的才给「新建」一行。请求排队发，连点几下最后停在哪步和服务器一致。
+ * 没有完全对应的才给「新建」一行。补全按大类隔离：module 是这道题的大类，只列同大类的标签，
+ * 大类拿不到时退回全量列表。请求排队发，连点几下最后停在哪步和服务器一致。
  * focusRef 交给页面的快捷键（T）：把它拨到「输入标签」的状态并聚焦输入框。
  */
 export default function TagEditor({
   qid,
+  module: questionModule = '',
   onError = () => {},
   focusRef,
 }: {
   qid: string | undefined
+  /** 这道题的大类（题库一级模块）：补全按它隔离 */
+  module?: string
   onError?: (message: string) => void
   /** 页面快捷键通过它聚焦标签输入框 */
   focusRef?: MutableRefObject<(() => void) | null>
@@ -51,15 +55,16 @@ export default function TagEditor({
     }
   }, [qid])
 
-  // 全部标签（搜索补全用）：每次打开输入框都重新拉。上一题刚建的标签，
+  // 全部标签（搜索补全用）：按大类隔离，每次打开输入框都重新拉。上一题刚建的标签，
   // 下一题打开就得能搜到，缓存一份用到底会选不到
   useEffect(() => {
     if (!editing) return
-    api.get<{ tags: TagInfo[] }>('/api/tags').then(
+    const qs = questionModule ? `?module=${encodeURIComponent(questionModule)}` : ''
+    api.get<{ tags: TagInfo[] }>(`/api/tags${qs}`).then(
       (r) => setAll(r.tags),
       () => {},
     )
-  }, [editing])
+  }, [editing, questionModule])
 
   // 快捷键入口：进编辑态并聚焦。没加载完时也能开（保存会排在队列里）
   useEffect(() => {
@@ -94,7 +99,7 @@ export default function TagEditor({
         // 刚用过的标签立刻进补全缓存，下一题打开就能搜到（下次打开还会再拉一遍最新的）
         setAll((prev) => {
           const known = new Set(prev.map((t) => t.tag))
-          const added = r.tags.filter((t) => !known.has(t)).map((t) => ({ tag: t, count: 1 }))
+          const added = r.tags.filter((t) => !known.has(t)).map((t) => ({ tag: t, module: questionModule, count: 1 }))
           return added.length ? [...prev, ...added] : prev
         })
       } catch (err) {
