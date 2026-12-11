@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AUDIT_KEEP_QIDS, decideMaterial, materialAnchors, NOISE_GROUP_MIN, plainText } from './material-noise'
+import { AUDIT_KEEP_QIDS, decideMaterial, materialAnchors, NOISE_GROUP_MIN, plainText, shouldRelabelToZiliao } from './material-noise'
 
 // 用合成内容造输入，避免真实题目内容进仓库
 const synth = (stem: string, analysis = '', options = '', material = '') => ({
@@ -103,6 +103,35 @@ test('言语：文章（非资料型）材料的组不受资料规则影响', ()
   assert.equal(
     decideMaterial({ ...synth('<p>填入文中画横线处最恰当的是：</p>', '', '', prose), module: '言语理解与表达' }).keep,
     true,
+  )
+})
+
+test('改标：资料型材料的真读者改标为资料分析，误判源排除', () => {
+  const data = '<p>请阅读以下资料，回答第46至50题。资料1：2017年中国对美国主要进出口商品（亿美元）</p>'
+  // 题干引用材料实体 → 改标
+  assert.equal(
+    shouldRelabelToZiliao({ module: '言语理解与表达', stemHtml: '<p>2017年中国对美国服务贸易年度顺差扩大了（ ）倍。</p>', materialHtml: data }),
+    true,
+  )
+  // 题干提「上述资料」 → 改标
+  assert.equal(
+    shouldRelabelToZiliao({ module: '数量关系', stemHtml: '<p>能够从上述资料中推出的是：</p>', materialHtml: data }),
+    true,
+  )
+  // 已是资料分析 → 不改
+  assert.equal(
+    shouldRelabelToZiliao({ module: '资料分析', stemHtml: '<p>2017年中国对美国服务贸易年度顺差扩大了（ ）倍。</p>', materialHtml: data }),
+    false,
+  )
+  // 非资料型材料 → 不改
+  assert.equal(
+    shouldRelabelToZiliao({ module: '言语理解与表达', stemHtml: '<p>填入文中画横线处最恰当的是：</p>', materialHtml: `<p>${'丁'.repeat(200)}</p>` }),
+    false,
+  )
+  // 「材料袋」生活用语 + 无实体重合 → 不改
+  assert.equal(
+    shouldRelabelToZiliao({ module: '数量关系', stemHtml: '<p>甲参加团建做手工风车，要将材料袋中的七个头像贴在圆点处。</p>', materialHtml: data }),
+    false,
   )
 })
 

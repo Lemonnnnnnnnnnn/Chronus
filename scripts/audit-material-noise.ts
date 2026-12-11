@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { decideMaterial, isNoiseGroup, plainText } from './material-noise'
+import { decideMaterial, isNoiseGroup, plainText, shouldRelabelToZiliao } from './material-noise'
 
 /**
  * 「整节粘材料」噪音治理：按导入采用的同一套规则（scripts/material-noise.ts）
@@ -102,6 +102,7 @@ function main() {
   const yanyuStripSuspicious: (Row & { groupSize: number })[] = []
   const yanyuKeep: (Row & { groupSize: number; reason: string })[] = []
   const keepSignal: (Row & { groupSize: number; reason: string })[] = []
+  const relabelQids: string[] = []
   const seenGroup = new Set<string>()
 
   // 可疑读者：摘除里题干带着「文中/这段文字」等引文措辞，或题干文段片段
@@ -142,6 +143,9 @@ function main() {
     })
     if (d.keep) {
       stats.keep[d.reason] = (stats.keep[d.reason] ?? 0) + 1
+      // 保留的题里若读的是资料型材料且题干有资料/表格字样或实体重合，
+      // 是源库标错模块的资料题（选调/事业单位卷按题型格式猜的分类），改标
+      if (shouldRelabelToZiliao({ module: r.module, stemHtml: r.stem, materialHtml: r.material })) relabelQids.push(r.qid)
       if (r.module === '言语理解与表达') {
         if (yanyuKeep.length < 400) yanyuKeep.push({ ...r, groupSize, reason: d.reason })
       } else if (d.reason !== '资料分析不动' && d.reason !== '组不大不动') {
@@ -223,7 +227,7 @@ function main() {
 
   // ---- --apply：就地摘除（预览审过的就是这份清单）----
   const stripped = [...stripC, ...yanyuStrip]
-  if (args.apply && stripped.length > 0) {
+  if (args.apply && (stripped.length > 0 || relabelQids.length > 0)) {
     db.exec('BEGIN')
     try {
       const update = db.prepare('UPDATE questions SET material = NULL, material_id = NULL, has_image = ? WHERE qid = ?')
@@ -238,6 +242,9 @@ function main() {
       }
       // 没有任何关联指向的材料行清掉，与导入产物保持一致
       db.prepare('DELETE FROM materials WHERE mid NOT IN (SELECT DISTINCT mid FROM question_materials)').run()
+      // 标错模块的资料题改标（源库按题型格式猜的分类，选调/事业单位卷常见）
+      const relabelStmt = db.prepare("UPDATE questions SET module = '资料分析', category = '其他' WHERE qid = ?")
+      for (const qid of relabelQids) runWithRetry(() => relabelStmt.run(qid))
       db.exec('COMMIT')
     } catch (err) {
       db.exec('ROLLBACK')
@@ -285,7 +292,7 @@ function main() {
     } else {
       console.warn('题库目录里没有 manifest.json，跳过刷新（不影响运行时，发布时会重建）')
     }
-    console.log(`已就地摘除 ${stripped.length} 题，新版本 ${version}，库 ${(dbBytes / 1048576).toFixed(1)} MB`)
+    console.log(`已就地摘除 ${stripped.length} 题，改标资料分析 ${relabelQids.length} 题，新版本 ${version}，库 ${(dbBytes / 1048576).toFixed(1)} MB`)
     console.log('其它设备要吃到这次修复，记得 npm run bank:publish 重新发布')
   }
 
@@ -294,6 +301,7 @@ function main() {
   console.log((args.apply ? '已跳过' : '将跳过') + '——本来就 broken（不进练习）:', JSON.stringify(stats.stripBroken))
   console.log('将保留:', JSON.stringify(stats.keep))
   console.log('非言语摘除:', stripC.length, '→', path.join(args.out, 'strip.txt'))
+  console.log('疑似标错模块的资料题（改标资料分析）:', relabelQids.length, relabelQids.length ? '→ ' + relabelQids.join(', ') : '')
   console.log('言语摘除可疑读者:', yanyuStripSuspicious.length, '| 言语摘要抽样 30 / 保留抽样 25 → summary.json')
 }
 

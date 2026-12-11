@@ -95,9 +95,31 @@ function stemMentionsMaterial(stemPlain: string, materialPlain: string): boolean
   return false
 }
 
+/** 资料型材料的特征：整段是数据表/多份资料，读它是在查数，不是读文章 */
+export function isDataMaterial(materialHtml: string): boolean {
+  return DATA_MATERIAL.test(plainText(materialHtml))
+}
+
 /** 资料分析外的超大材料组才是治理对象 */
 export function isNoiseGroup(module: string, groupSize: number): boolean {
   return module !== '资料分析' && groupSize >= NOISE_GROUP_MIN
+}
+
+/**
+ * 非资料分析的题但读的是资料型材料（题干引资料/表格字样，或与材料实体重合）
+ * ——源库对选调/事业单位卷不按行测五大模块分节，分类按题型格式猜的，
+ * 数据题常被标成言语（题干带空位→「逻辑填空」）或数量。这类应改标为
+ * 资料分析，练习范围才对得上。
+ */
+export function shouldRelabelToZiliao(input: { module: string; stemHtml: string; materialHtml: string }): boolean {
+  const { module } = input
+  if (module === '资料分析') return false
+  const material = plainText(input.materialHtml)
+  if (!isDataMaterial(material)) return false
+  const stem = plainText(input.stemHtml)
+  // 不收裸的「材料」字样：「材料袋」这种生活用语会误判
+  if (/(资料|表格|图表|表中|根据材料|结合材料|材料中|材料可知)/.test(stem)) return true
+  return stemMentionsMaterial(stem, material)
 }
 
 /**

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { decideMaterial, MATERIAL_DEPENDS } from './material-noise'
+import { decideMaterial, MATERIAL_DEPENDS, shouldRelabelToZiliao } from './material-noise'
 
 /**
  * 行测题库导入：kaogong.db（考公脑库）→ data/bank/xingce/
@@ -324,6 +324,7 @@ function main() {
     broken: [] as string[],
     rescued: [] as string[],
     materialNoise: [] as string[],
+    relabelToZiliao: [] as string[],
   }
   // 内容指纹：同样的源数据必然得到同样的版本号
   const content = createHash('sha256')
@@ -411,6 +412,14 @@ function main() {
         noiseStripped = true
         stats.materialNoise.push(r.qid)
       }
+      // 选调/事业单位卷不按五大模块分节，源库分类按题型格式猜的，读资料
+      // 数据的题常被标成言语/数量——改标为资料分析，练习范围才对得上
+      let module = text(r.module)
+      if (noise.keep && shouldRelabelToZiliao({ module, stemHtml: stem, materialHtml: material })) {
+        module = '资料分析'
+        stats.relabelToZiliao.push(r.qid)
+      }
+
       if (material) {
         stats.questionsWithMaterial++
       } else if (refs.length && !noiseStripped) {
@@ -442,8 +451,8 @@ function main() {
       insertQuestion.run(
         r.qid,
         qtype,
-        text(r.module),
-        text(r.category),
+        module,
+        module === '资料分析' && stats.relabelToZiliao.includes(r.qid) ? '其他' : text(r.category),
         text(r.kadian) || null,
         text(r.region) || null,
         parseInt(text(r.year), 10) || null,
@@ -472,7 +481,7 @@ function main() {
 
       stats.imported++
       stats.byQtype[qtype] = (stats.byQtype[qtype] ?? 0) + 1
-      stats.byModule[r.module] = (stats.byModule[r.module] ?? 0) + 1
+      stats.byModule[module] = (stats.byModule[module] ?? 0) + 1
       const year = parseInt(text(r.year), 10)
       if (year) stats.byYear[year] = (stats.byYear[year] ?? 0) + 1
       content.update(`${r.qid}|${answer}|${stem.length}|${analysis.length}\n`)
