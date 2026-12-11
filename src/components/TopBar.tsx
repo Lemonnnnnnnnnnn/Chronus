@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, FileText, History, type LucideIcon, PenLine, Settings2, Star } from 'lucide-react'
+import { BookOpen, FileText, History, type LucideIcon, PenLine, Settings2, Star, Tags } from 'lucide-react'
 import { api } from '../lib/api'
 import ThemeButton from './ThemeButton'
 import styles from './TopBar.module.css'
 
-export type Tab = 'home' | 'papers' | 'wrong' | 'starred' | 'history' | 'settings'
+export type Tab = 'home' | 'papers' | 'wrong' | 'starred' | 'history' | 'tags' | 'settings'
 
 const MAIN: { name: Tab; label: string; href: string; icon: LucideIcon }[] = [
   { name: 'home', label: '刷题', href: '#/', icon: PenLine },
@@ -12,6 +12,7 @@ const MAIN: { name: Tab; label: string; href: string; icon: LucideIcon }[] = [
   { name: 'wrong', label: '错题本', href: '#/wrong', icon: BookOpen },
   { name: 'starred', label: '收藏', href: '#/starred', icon: Star },
   { name: 'history', label: '作答记录', href: '#/history', icon: History },
+  { name: 'tags', label: '标签', href: '#/tags', icon: Tags },
 ]
 const EDGE: { name: Tab; label: string; href: string; icon: LucideIcon }[] = [
   { name: 'settings', label: '设置', href: '#/settings', icon: Settings2 },

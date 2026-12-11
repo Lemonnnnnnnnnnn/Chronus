@@ -117,7 +117,8 @@
   border-bottom: 0;
 }
 
-.suggestItem:hover {
+.suggestItem:hover,
+.picked {
   background: var(--tint);
   color: var(--ink);
 }

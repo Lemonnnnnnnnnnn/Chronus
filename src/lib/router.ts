@@ -48,6 +48,8 @@ export type Route =
   /** 题组记录：#/groups 是列表，#/groups/<会话 id> 选中了某一组（右栏看它的明细） */
   | { name: 'groups'; picked?: string }
   | { name: 'settings' }
+  /** 标签管理：给题打的自由标签统一改名、删除 */
+  | { name: 'tags' }
   | { name: 'not-found' }
 
 /** 列表页的两层：/list 加 modules / categories 查询串表示进入了某块的列表 */
@@ -75,6 +77,7 @@ export function parseRoute(path: string): Route {
   if (head === 'papers' && seg.length === 1) return { name: 'papers' }
   if (head === 'groups' && (seg.length === 1 || seg.length === 2)) return { name: 'groups', picked: second }
   if (head === 'settings' && seg.length === 1) return { name: 'settings' }
+  if (head === 'tags' && seg.length === 1) return { name: 'tags' }
   return { name: 'not-found' }
 }
 

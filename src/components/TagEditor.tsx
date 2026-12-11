@@ -7,7 +7,8 @@ import styles from './TagEditor.module.css'
 
 /**
  * 一道题的自定义标签：纯筛选维度（错题本、收藏、作答记录按它筛），不是收藏那种标记。
- * 答题页、回看页都能打；没答过的题也能打。请求排队发，连点几下最后停在哪步和服务器一致。
+ * 答题页、回看页都能打；没答过的题也能打。搜索选用：输入框列出已有标签（键盘上下选、回车/点击采用），
+ * 没有完全对应的才给「新建」一行。请求排队发，连点几下最后停在哪步和服务器一致。
  * focusRef 交给页面的快捷键（T）：把它拨到「输入标签」的状态并聚焦输入框。
  */
 export default function TagEditor({
@@ -30,7 +31,7 @@ export default function TagEditor({
   const errorRef = useRef(onError)
   errorRef.current = onError
 
-  // 换题就重取这道题的标签；全部标签（补全用）只取一次
+  // 换题就重取这道题的标签，顺手收起输入框
   useEffect(() => {
     let cancelled = false
     setTags(null)
@@ -50,12 +51,15 @@ export default function TagEditor({
     }
   }, [qid])
 
+  // 全部标签（搜索补全用）：每次打开输入框都重新拉。上一题刚建的标签，
+  // 下一题打开就得能搜到，缓存一份用到底会选不到
   useEffect(() => {
+    if (!editing) return
     api.get<{ tags: TagInfo[] }>('/api/tags').then(
       (r) => setAll(r.tags),
       () => {},
     )
-  }, [])
+  }, [editing])
 
   // 快捷键入口：进编辑态并聚焦。没加载完时也能开（保存会排在队列里）
   useEffect(() => {
@@ -87,6 +91,12 @@ export default function TagEditor({
       try {
         const r = await api.put<{ tags: string[] }>(`/api/tags/${encodeURIComponent(qid)}`, { tags: next })
         setTags(r.tags)
+        // 刚用过的标签立刻进补全缓存，下一题打开就能搜到（下次打开还会再拉一遍最新的）
+        setAll((prev) => {
+          const known = new Set(prev.map((t) => t.tag))
+          const added = r.tags.filter((t) => !known.has(t)).map((t) => ({ tag: t, count: 1 }))
+          return added.length ? [...prev, ...added] : prev
+        })
       } catch (err) {
         setTags(current)
         errorRef.current(describeError(err))
@@ -110,12 +120,25 @@ export default function TagEditor({
     save((tags ?? []).filter((t) => t !== tag))
   }
 
-  // 补全：已打过的标签按输入过滤；没打过的才允许新建
-  const suggestions = useMemo(() => {
-    const q = input.trim().toLowerCase()
-    if (!q) return []
-    return all.filter((t) => !tags?.includes(t.tag) && t.tag.toLowerCase().includes(q)).slice(0, 6)
+  // 搜索选用：列出已有标签（用得多的在前，不含本题已挂的），输入即筛；
+  // 输入没有完全对应的已有标签时，末尾才给一行「新建」
+  const rows = useMemo<{ tag: string; count?: number; isNew: boolean }[]>(() => {
+    const raw = input.trim()
+    const lower = raw.toLowerCase()
+    const pool: { tag: string; count?: number; isNew: boolean }[] = all
+      .filter((t) => !tags?.includes(t.tag) && (!lower || t.tag.toLowerCase().includes(lower)))
+      .slice(0, 8)
+      .map((t) => ({ tag: t.tag, count: t.count, isNew: false }))
+    const exists = lower && all.some((t) => t.tag.toLowerCase() === lower)
+    const onQuestion = lower && tags?.some((t) => t.toLowerCase() === lower)
+    if (lower && !exists && !onQuestion) pool.push({ tag: raw, isNew: true })
+    return pool
   }, [input, all, tags])
+
+  // 键盘高亮行：输入变化时回到第一行
+  const [highlight, setHighlight] = useState(0)
+  useEffect(() => setHighlight(0), [input, editing])
+  const picked = Math.max(0, Math.min(highlight, rows.length - 1))
 
   if (!qid || tags === null) return null
 
@@ -135,16 +158,21 @@ export default function TagEditor({
             ref={inputRef}
             className={styles.input}
             value={input}
-            placeholder="标签名，回车添加"
+            placeholder="搜已有标签，或新建"
             maxLength={40}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'ArrowDown') {
                 e.preventDefault()
-                // 输入和某个补全项完全一致时采纳补全（保持已用标签的写法），否则照字面新建
-                const raw = input.trim()
-                const hit = suggestions.find((t) => t.tag.toLowerCase() === raw.toLowerCase())
-                add(hit ? hit.tag : raw)
+                setHighlight((h) => Math.min(h + 1, rows.length - 1))
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setHighlight((h) => Math.max(h - 1, 0))
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                // 采纳高亮行：搜到就选用已有的，停在「新建」行才照字面新建
+                const row = rows[picked]
+                if (row) add(row.tag)
               } else if (e.key === 'Escape') {
                 e.stopPropagation()
                 setEditing(false)
@@ -155,13 +183,14 @@ export default function TagEditor({
               }
             }}
           />
-          {suggestions.length > 0 && (
+          {rows.length > 0 && (
             <span className={styles.suggest}>
-              {suggestions.map((t) => (
+              {rows.map((t, i) => (
                 <button
-                  key={t.tag}
+                  key={t.isNew ? `new:${t.tag}` : t.tag}
                   type="button"
-                  className={styles.suggestItem}
+                  className={`${styles.suggestItem}${i === picked ? ` ${styles.picked}` : ''}`}
+                  onMouseEnter={() => setHighlight(i)}
                   // mousedown 抢在 input blur 前把标签加上
                   onMouseDown={(e) => {
                     e.preventDefault()
@@ -169,8 +198,8 @@ export default function TagEditor({
                     inputRef.current?.focus()
                   }}
                 >
-                  {t.tag}
-                  <span className={styles.suggestCount}>{t.count}</span>
+                  {t.isNew ? `新建「${t.tag}」` : t.tag}
+                  {!t.isNew && <span className={styles.suggestCount}>{t.count}</span>}
                 </button>
               ))}
             </span>

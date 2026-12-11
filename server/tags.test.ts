@@ -9,7 +9,7 @@ import { openAppDb } from './db'
 import { bookNeighbors, listBook } from './book'
 import { listAttempts } from './history'
 import { pickQuestions, type QuestionStatus } from './selection'
-import { allTags, normalizeTags, setTags, tagsOf, tagsOfMany } from './tags'
+import { addTag, allTags, deleteTag, normalizeTags, renameTag, setTags, tagsOf, tagsOfMany } from './tags'
 import { applyLines, pendingLines } from './sync/records'
 import { registerTags } from './routes/tags'
 import type { ApiDeps } from './routes/index'
@@ -168,10 +168,95 @@ test('标签随做题记录同步：推送行齐全，换一个库能原样并�
   db.close()
 })
 
+test('全局改名：全部题上的旧名换成新名；撞上已有标签就合并；同步推「删旧 + 落新」两条', () => {
+  const { db } = fixture()
+  setTags(db, 'q1', 'xingce', ['图推', '对称'], 1000)
+  setTags(db, 'q2', 'xingce', ['图推'], 1000)
+  // 改名到全新标签：q1、q2 都换
+  let r = renameTag(db, '图推', '图推-一笔画', 2000)
+  assert.deepEqual(r, { renamed: 2, merged: 0 })
+  assert.deepEqual(tagsOf(db, 'q1'), ['图推-一笔画', '对称'])
+  assert.deepEqual(tagsOf(db, 'q2'), ['图推-一笔画'])
+  // 改名到同题已有的标签：合并（旧行删，新行不动）
+  r = renameTag(db, '对称', '图推-一笔画', 3000)
+  assert.deepEqual(r, { renamed: 0, merged: 1 })
+  assert.deepEqual(tagsOf(db, 'q1'), ['图推-一笔画'])
+  // 同步记录：旧 id 是删除记录，新 id 是内容行；别的设备并进来不残留旧名
+  const lines = pendingLines(db, 0).filter((l) => l.t === 'question_tags')
+  const retired = lines.filter((l) => l.id === 'q1:图推' && l.d === 1)
+  const placed = lines.find((l) => l.id === 'q1:图推-一笔画' && l.d === 0)
+  assert.ok(retired.length >= 1 && placed, '改名要同时推旧 id 的删除和新 id 的内容')
+  db.close()
+})
+
+test('新增进标签池：不挂题也出现在列表里（数目 0），打标时可选；改名删除都波及池行', () => {
+  const { db } = fixture()
+  // 空库新增：count 0；重复新增不报错也不重复
+  assert.deepEqual(addTag(db, '图推-一笔画', 1000), { tag: '图推-一笔画', existed: false })
+  assert.deepEqual(addTag(db, '  图推-一笔画  ', 1001), { tag: '图推-一笔画', existed: true })
+  assert.deepEqual(allTags(db).map((t) => ({ ...t })), [{ tag: '图推-一笔画', count: 0 }])
+  // 在某道题上打标：真实题行建起来，数目变 1，池行不重复计
+  setTags(db, 'q1', 'xingce', ['图推-一笔画'], 2000)
+  assert.deepEqual(allTags(db).map((t) => ({ ...t })), [{ tag: '图推-一笔画', count: 1 }])
+  assert.deepEqual(tagsOf(db, 'q1'), ['图推-一笔画'])
+  // 池行也能改名、删除
+  assert.deepEqual(renameTag(db, '图推-一笔画', '一笔画', 3000), { renamed: 2, merged: 0 }) // 池行 + q1 的题行
+  assert.deepEqual(tagsOf(db, 'q1'), ['一笔画'])
+  setTags(db, 'q1', 'xingce', [], 4000)
+  assert.equal(deleteTag(db, '一笔画', 5000), 1) // 只剩池行
+  assert.deepEqual(allTags(db), [])
+  // 池行也随同步走
+  const poolLine = pendingLines(db, 0).find((l) => l.t === 'question_tags' && l.id === ':一笔画')
+  assert.ok(poolLine, '池行要进同步记录')
+  db.close()
+})
+
+test('全局删除：所有题上的这个标签都软删，同步有删除记录', () => {
+  const { db } = fixture()
+  setTags(db, 'q1', 'xingce', ['对称', '图推-一笔画'], 1000)
+  setTags(db, 'q2', 'xingce', ['对称'], 1000)
+  assert.equal(deleteTag(db, '对称', 2000), 2)
+  assert.deepEqual(tagsOf(db, 'q1'), ['图推-一笔画'])
+  assert.deepEqual(tagsOf(db, 'q2'), [])
+  assert.deepEqual(allTags(db).map((t) => ({ ...t })), [{ tag: '图推-一笔画', count: 1 }])
+  const del = pendingLines(db, 0).find((l) => l.t === 'question_tags' && l.id === 'q2:对称')
+  assert.equal(del?.d, 1)
+  db.close()
+})
+
+test('接口：全局改名和删除；参数不合法给 400', async () => {
+  const { db } = fixture()
+  setTags(db, 'q1', 'xingce', ['旧名'], 1000)
+  const bank = { ready: true, get: () => null } as never
+  const deps = { db, banks: { xingce: bank }, secrets: {}, fetchImpl: fetch, sync: { notify() {} } } as unknown as ApiDeps
+  const app = new Hono()
+  registerTags(app, deps)
+
+  const put = await app.request('/tags', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ from: '旧名', to: '新名' }),
+  })
+  assert.equal(put.status, 200)
+  assert.deepEqual(await put.json(), { renamed: 1, merged: 0 })
+
+  const del = await app.request('/tags?tag=%E6%96%B0%E5%90%8D', { method: 'DELETE' })
+  assert.equal(del.status, 200)
+  assert.deepEqual(await del.json(), { deleted: 1 })
+  assert.deepEqual(tagsOf(db, 'q1'), [])
+
+  const bad = await app.request('/tags', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ from: '旧名', to: '旧名' }),
+  })
+  assert.equal(bad.status, 400)
+  db.close()
+})
+
 test('接口：列出全部标签、看/改一道题的标签；题库里没有的题不改', async () => {
   const { db } = fixture()
   setTags(db, 'q1', 'xingce', ['图推-一笔画'], 1000)
-  // subjectOf：先看作答记录（q1/q2/q3 都答过），题库兑底。q9 两边都没有 → 404
   const bank = { ready: true, get: () => null } as never
   const deps = { db, banks: { xingce: bank }, secrets: {}, fetchImpl: fetch, sync: { notify() {} } } as unknown as ApiDeps
   const app = new Hono()

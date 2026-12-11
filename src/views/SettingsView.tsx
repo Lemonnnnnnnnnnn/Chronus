@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Cloud, Database, Sparkles, SquareCheck } from 'lucide-react'
+import { Cloud, Database, Sparkles } from 'lucide-react'
 import type { AiSettings, BankInfo, Health, ModelEfforts, SettingsInfo } from '../../shared/types'
 import { EFFORT_LABELS, GENERIC_EFFORTS, nearestEffort } from '../../shared/effort'
 import Sheet from '../components/Sheet'
@@ -10,13 +10,7 @@ import UpdatePanel from '../components/UpdatePanel'
 import { ApiError, api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { formatCount } from '../lib/format'
-import { usePrefs } from '../lib/prefs'
 import styles from './SettingsView.module.css'
-
-const ANSWER_MODES = [
-  { value: 'confirm', label: '选择后确认', desc: '选好选项后按回车或点「确认答案」才提交，可以反复改选。' },
-  { value: 'instant', label: '点击即提交', desc: '点到哪个选项就按哪个判对错，没有反悔的机会，更接近考场。' },
-] as const
 
 /** 常用服务的快捷配置：点一下填上基地址；模型自己选，不替你定 */
 const AI_PRESETS = [
@@ -26,7 +20,6 @@ const AI_PRESETS = [
 ]
 
 export default function SettingsView() {
-  const [prefs, setPrefs] = usePrefs()
   const [settings, setSettings] = useState<SettingsInfo | null>(null)
   const [health, setHealth] = useState<Health | null>(null)
   const [bank, setBank] = useState<BankInfo | null>(null)
@@ -59,8 +52,6 @@ export default function SettingsView() {
     )
     loadFacts()
   }, [loadFacts])
-
-  const mode = ANSWER_MODES.find((m) => m.value === prefs.answerMode) ?? ANSWER_MODES[0]
 
   // 换了模型（或者换了服务商）就问一次它认哪几档思考深度，服务端按「服务商 + 模型」缓存着。
   // 表单里选的档位它不认时，换成最接近的一档，下一次失焦保存时一起存
@@ -188,16 +179,6 @@ export default function SettingsView() {
       <TopBar active="settings" />
       <main className={styles.body}>
         <div className={styles.rows}>
-          <Row title="作答" icon={<SquareCheck size={14} strokeWidth={1.75} aria-hidden />} desc={mode.desc}>
-            <Cells
-              min={130}
-              label="作答方式"
-              value={[prefs.answerMode]}
-              onChange={([m]) => setPrefs({ answerMode: m ?? 'confirm' })}
-              options={ANSWER_MODES.map(({ value, label }) => ({ value, label }))}
-            />
-          </Row>
-
           <Row
             title="AI 解析"
             icon={<Sparkles size={14} strokeWidth={1.75} aria-hidden />}

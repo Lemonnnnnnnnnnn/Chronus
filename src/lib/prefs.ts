@@ -1,9 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { AnswerMode, Theme } from '../../shared/types'
 
-/** 界面偏好存在本机浏览器存储里：主题要在首帧前生效，作答方式各设备可以不同，都不参与同步。 */
+/** 界面偏好存在本机浏览器存储里：主题要在首帧前生效，都不参与同步。 */
 export interface Prefs {
   theme: Theme
+  /** 作答方式不再提供配置界面：沿用设备上已存的值（没存过是 confirm），PracticeView 直接读 */
   answerMode: AnswerMode
 }
 

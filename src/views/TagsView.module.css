@@ -1,0 +1,17 @@
+.body {
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 24px 32px 32px;
+}
+
+/* 内容装进和设置页同款的纸面容器：发丝线边框 + 硬投影 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 24px 20px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(31, 29, 26, 0.06);
+}

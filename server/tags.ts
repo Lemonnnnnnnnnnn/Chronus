@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { rows } from './db'
+import { row, rows } from './db'
 import type { TagInfo } from '../shared/types'
 
 /**
@@ -54,11 +54,85 @@ export function tagsOfMany(db: DatabaseSync, qids: string[]): Map<string, string
   return out
 }
 
-/** 所有在用的标签和数目：用得多的在前，同数按字典序。侧栏筛选、打标补全都用它 */
+/** 所有在用的标签和数目：用得多的在前，同数按字典序。侧栏筛选、打标补全都用它。
+ *  只在标签池里（还没挂到任何题上，见 addTag）的标签也列出，数目是 0 */
 export function allTags(db: DatabaseSync): TagInfo[] {
   return rows<{ tag: string; count: number }>(
     db,
-    'SELECT tag, COUNT(*) AS count FROM question_tags WHERE deleted = 0 GROUP BY tag ORDER BY count DESC, tag',
+    `SELECT tag, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
+       FROM question_tags WHERE deleted = 0 GROUP BY tag ORDER BY count DESC, tag`,
+  )
+}
+
+/**
+ * 新增一个标签：建一条「池行」（qid = ''，还没挂到任何题上），先让它出现在补全和筛选里，
+ * 之后在哪道题上打标时才生成真实的题行。已有同名标签（不管挂没挂题）就不重复建。
+ */
+export function addTag(
+  db: DatabaseSync,
+  tag: string,
+  /** 测试里注入，好构造先后 */
+  now: number = Date.now(),
+): { tag: string; existed: boolean } {
+  const [name] = normalizeTags([tag])
+  if (!name) throw new Error('empty tag')
+  const exists = row<{ n: number }>(db, 'SELECT 1 AS n FROM question_tags WHERE tag = ? AND deleted = 0', name)
+  if (exists) return { tag: name, existed: true }
+  db.prepare(
+    'INSERT INTO question_tags (id, qid, tag, subject, created_at, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?, 0)',
+  ).run(`:${name}`, '', name, 'xingce', now, now)
+  return { tag: name, existed: false }
+}
+
+/**
+ * 全局改名：每条 (qid, from) 都变成 (qid, to)。同步的记录按 id（qid:tag）走，
+ * 主键不能变，所以改名写成「旧行软删 + 新行落位」两条记录，别的设备并进来才不会残留旧标签。
+ * 目标标签在同一题上已存在时，旧行软删就够了——两个标签合并成一个。
+ */
+export function renameTag(
+  db: DatabaseSync,
+  from: string,
+  to: string,
+  /** 测试里注入，好构造先后 */
+  now: number = Date.now(),
+): { renamed: number; merged: number } {
+  const source = rows<{ id: string; qid: string; subject: string; created_at: number }>(
+    db,
+    'SELECT id, qid, subject, created_at FROM question_tags WHERE tag = ? AND deleted = 0',
+    from,
+  )
+  let renamed = 0
+  let merged = 0
+  db.exec('BEGIN')
+  try {
+    const hasTarget = db.prepare('SELECT 1 AS n FROM question_tags WHERE qid = ? AND tag = ? AND deleted = 0')
+    const retire = db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0')
+    const place = db.prepare(
+      `INSERT INTO question_tags (id, qid, tag, subject, created_at, updated_at, deleted) VALUES (?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(id) DO UPDATE SET deleted = 0, updated_at = excluded.updated_at`,
+    )
+    for (const r of source) {
+      retire.run(now, r.id)
+      if (hasTarget.get(r.qid, to)) {
+        merged++
+        continue
+      }
+      // created_at 保留：界面按添加顺序排，改名不打乱
+      place.run(`${r.qid}:${to}`, r.qid, to, r.subject, r.created_at, now)
+      renamed++
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { renamed, merged }
+}
+
+/** 全局删除一个标签：所有在用的行软删，留删除记录随同步走 */
+export function deleteTag(db: DatabaseSync, tag: string, now: number = Date.now()): number {
+  return Number(
+    db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE tag = ? AND deleted = 0').run(now, tag).changes,
   )
 }
 

@@ -1,0 +1,135 @@
+/* 标签管理：标题行（标题居左、「＋ 新增」居右），下面一排可以换行的标签 chip；点 chip 改名，× 删除。发丝线、无圆角 */
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.chip {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.name {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.name:hover {
+  color: var(--accent);
+}
+
+.count {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+}
+
+.x:hover {
+  color: var(--bad);
+}
+
+/* 两步确认：整枚 chip 变红，名字换成「确认删除？」 */
+.danger,
+.danger:hover {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.danger .name,
+.danger .name:hover,
+.danger .x,
+.danger .x:hover {
+  color: var(--bad);
+}
+
+/* 改名中的 chip：原地变成一个输入框；新增也是同一个小输入框 */
+.editChip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.input {
+  width: 160px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.input:focus {
+  outline: none;
+}
+
+.note {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* 「＋ 新增」：虚线框的安静按钮，和题目栏打标入口同款语气 */
+.addChip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px dashed var(--line-strong);
+  background: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.addChip:hover {
+  border-color: var(--ink-3);
+  background: var(--tint);
+  color: var(--ink);
+}
