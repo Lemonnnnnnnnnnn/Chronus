@@ -1,0 +1,153 @@
+/**
+ * 非资料分析的「整节粘材料」噪音治理。
+ *
+ * 源库里部分试卷（选调/事业单位的综合知识节、部分言语卷）会把一份材料挂到
+ * 整节几十道题上，而真正读材料的只有个别案例题/文章阅读题。材料组大小呈现
+ * 两种明显不同的分布：正常案例材料 1-6 题一组；粘整节的组 9 题起步、几十题
+ * 常见。据此做判定，导入（import-xingce）和审计（audit-material-noise）共用：
+ *
+ *   - 组门槛：只有材料组 >= NOISE_GROUP_MIN 题才介入，小组一律不动。
+ *   - 言语：材料是一篇完整文章，组内混着「真读文章的题」和自带文段的胶水题。
+ *     真读者的题干必然短（文段在材料里）、无填空空位；长题干是内联文段的
+ *     片段阅读、带空是逻辑填空，两者都自含，材料是多余的。
+ *   - 其他模块：题干/解析有「对材料」的依赖说法（材料中/案例中/表中……），
+ *     或题干/选项出现材料里的专名（X某、机构名、《文件名》）→ 保留。
+ *   - AUDIT_KEEP_QIDS：人工逐题审计后确认要保留的例外，只记 qid 不含内容。
+ *
+ * 所有判定 fail-safe：拿不准一律保留——宁留几处无关材料的噪音（即现状），
+ * 不冒「摘掉真依赖的材料让题变盲答」的险。
+ */
+
+/** 材料组达到这个题数视为「整节粘材料」；正常案例组 1-6 题，9 题起步全是异常 */
+export const NOISE_GROUP_MIN = 9
+
+/** 言语题干短于这个长度视为「文段在材料里」的文章阅读；内联文段的片段阅读普遍更长 */
+export const YANYU_SHORT_STEM = 120
+
+/**
+ * 题干或解析里出现这些说法，说明这道题要对着材料/表格/公文才能做。
+ * 兼作导入时「缺材料」救援判定的依据，因此是宽松超集：多保不误伤。
+ * 「分析材料/材料可知/材料2」这类说法是逐题审计中发现的漏网引材料方式，
+ * 已补入；裸的「材料」不入表——「建筑材料/原材料」会大量误保。
+ */
+export const MATERIAL_DEPENDS =
+  /上述资料|上述材料|上述数据|所给资料|给定资料|从上述|从材料|根据材料|结合材料|材料中|资料中|根据表|结合表|表中所|表中数|该表|表格|图中|下图|上图|图所示|公文|定位|由表|数据来源|如资料|案例中|案列中|上述案例|本案例|该案例|这一案例|该市|该省|该县|该区|该单位|该公司|该校|该部门|该局|文中|本文|文意|文段|这几段文字|这段文字|根据上述|结合上述|由上述|所给数据|如下表|下表|上表|见表|分析材料|材料可知|材料表明|材料显示|材料中提到|材料\d|材料[一二三四五六七八九十]/
+
+/**
+ * 人工审计确认「规则会摘、但不能摘」的题目。只有 qid，不含任何题目内容。
+ * 来源：2025-12 对现有题库 626 道待摘题的逐题审计。误摘模式集中在
+ * 「材料里定义的概念被题干直接引用」（最多跑一次、四张清单、城市大脑、
+ * 城市更新、班彦、垃圾分类措施等），这类语义引用没有稳定字面特征，
+ * 靠这份清单兕底；练习中再撞到漏网之鱼，把 qid 加进来重导即可。
+ */
+export const AUDIT_KEEP_QIDS: ReadonlySet<string> = new Set([
+  '2742124', // 垃圾分类「桶前值守」措施，指向材料所述举措
+  '2731596', // 班彦感恩纪念日，材料里的班彦村故事
+  '11348602', // 全面节约战略，答案出自《意见》原文
+  '4652168', // 城市更新行动范围，答案出自材料引用的指导意见
+  '4652173', // 城市更新「微空间」改造，材料语境
+  '4652177', // 城市更新立法意义，材料语境
+  '4652023', // 城市大脑关键功能，答案在材料里
+  '4652024', // 城市大脑依托主体，解析引用材料第四段
+  '2453142', // 「接诉即办」工作流程细节在材料里
+  '11348576', // 市场准入改革意义，材料主题题
+  '11348588', // 「意见强调的」服务业准入，指材料《意见》
+  '11348591', // 市场准入负面清单新闻采编规定，材料内容
+  '2295631', // 四张清单一张网，概念在材料里定义
+  '2295632', // 行政权力清单，概念在材料里定义
+  '2295633', // 最多跑一次改革经验，材料内容
+  '2657331', // 选区推荐候选人名额，名额分配在材料里
+])
+
+const text = (v: unknown): string => (v == null ? '' : String(v))
+
+/** HTML 转纯文本：剥标签、不换行空格折成普通空格（填空空位常由它们排出来） */
+export function plainText(html: string): string {
+  return text(html).replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ')
+}
+
+/** 题干自带填空空位（连续空格/下划线）：通常为逻辑填空，文段在题干里，材料多余。例外见 decideMaterial */
+function hasBlanks(stemPlain: string): boolean {
+  return /(?: {3,}|_{2,}|\u3000{2,})/.test(stemPlain)
+}
+
+/** 引用文章结构的说法：短题干带空但有这些词，是「文章阅读的句中填空」而非逻辑填空 */
+export const PASSAGE_WORDS = /(本文|该文|文中|文意|文段|文章|这几段文字|这段文字|原文|自然段|划线|画线)/
+
+/** 资料分析外的超大材料组才是治理对象 */
+export function isNoiseGroup(module: string, groupSize: number): boolean {
+  return module !== '资料分析' && groupSize >= NOISE_GROUP_MIN
+}
+
+/**
+ * 从材料正文提取「专名锚点」：人名（黄某）、机构名（市水利局）、文件名（《xx法》）。
+ * 真案例题哪怕题干没说「案例中」，也几乎总会在题干/选项里提到案例里的专名；
+ * 提不到的按噪音摘除。锚点宽松只造成多保留（噪音=现状），不会误摘。
+ */
+export function materialAnchors(materialHtml: string): string[] {
+  const body = plainText(materialHtml)
+  const anchors = new Set<string>()
+  for (const m of body.matchAll(/[\u4e00-\u9fa5]某/g)) anchors.add(m[0])
+  // 机构名：后缀向前抓连续汉字（标点截断），再补一个去掉首字的短变体，
+  // 避免「面前，市水利局」被贪婪匹配成「面市水利局」
+  const suffix = /(?:局|厅|府|委|公司|银行|集团|大学|学院|学校|医院|法院|检察院)/g
+  for (const m of body.matchAll(suffix)) {
+    const end = m.index ?? 0
+    let run = ''
+    for (let i = end - 1; i >= 0 && i >= end - 4; i--) {
+      const c = body[i]
+      if (!/[\u4e00-\u9fa5]/.test(c)) break
+      run = c + run
+    }
+    if (run.length >= 2) anchors.add(run + m[0])
+    if (run.length >= 3) anchors.add(run.slice(1) + m[0])
+  }
+  for (const m of body.matchAll(/《[^《》]{2,20}》/g)) anchors.add(m[0])
+  return [...anchors].slice(0, 60)
+}
+
+export type MaterialKeepReason =
+  | '资料分析不动'
+  | '组不大不动'
+  | '人工审计保留'
+  | '言语短题干保留'
+  | '有依赖说法'
+  | '出现材料专名'
+  | '言语长题干或带空'
+  | '无依赖迹象摘除'
+
+export interface MaterialKeepInput {
+  module: string
+  /** 这道题挂的材料里最大的一组有多少题 */
+  groupSize: number
+  qid: string
+  stemHtml: string
+  analysisHtml: string
+  /** 各选项正文拼在一起的 HTML */
+  optionsHtml: string
+  materialHtml: string
+}
+
+/** 判定这道题要不要保留材料。返回原因便于审计和导入报告。 */
+export function decideMaterial(input: MaterialKeepInput): { keep: boolean; reason: MaterialKeepReason } {
+  const { module, groupSize, qid } = input
+  if (module === '资料分析') return { keep: true, reason: '资料分析不动' }
+  if (!isNoiseGroup(module, groupSize)) return { keep: true, reason: '组不大不动' }
+  if (AUDIT_KEEP_QIDS.has(qid)) return { keep: true, reason: '人工审计保留' }
+
+  const stem = plainText(input.stemHtml)
+  if (module === '言语理解与表达') {
+    // 文章阅读：文段在材料里，题干只剩设问，必然短且无空位；短题干带空但
+    // 引用文章结构的（「根据文意…指的是 __」）是句中填空式阅读题，也要保
+    if (stem.length >= YANYU_SHORT_STEM) return { keep: false, reason: '言语长题干或带空' }
+    if (!hasBlanks(stem) || PASSAGE_WORDS.test(stem)) return { keep: true, reason: '言语短题干保留' }
+    return { keep: false, reason: '言语长题干或带空' }
+  }
+
+  const analysis = plainText(input.analysisHtml)
+  if (MATERIAL_DEPENDS.test(stem) || MATERIAL_DEPENDS.test(analysis)) return { keep: true, reason: '有依赖说法' }
+  const anchors = materialAnchors(input.materialHtml)
+  const stemAndOptions = stem + plainText(input.optionsHtml)
+  if (anchors.some((a) => stemAndOptions.includes(a))) return { keep: true, reason: '出现材料专名' }
+  return { keep: false, reason: '无依赖迹象摘除' }
+}

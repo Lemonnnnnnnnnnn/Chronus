@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "concurrently -k -n web,api -c cyan,yellow \"vite\" \"tsx watch --clear-screen=false server/standalone.ts\"",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test \"server/**/*.test.ts\"",
+    "test": "node --import tsx --test \"server/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "build:web": "vite build",
     "build:electron": "node scripts/build-electron.mjs",
     "build": "npm run typecheck && npm run build:web && npm run build:electron",

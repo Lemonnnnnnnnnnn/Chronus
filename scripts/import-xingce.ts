@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { decideMaterial, MATERIAL_DEPENDS } from './material-noise'
 
 /**
  * 行测题库导入：kaogong.db（考公脑库）→ data/bank/xingce/
@@ -91,10 +92,6 @@ interface MatRef {
 const text = (v: unknown): string => (v == null ? '' : String(v))
 
 const plainText = (html: string): string => text(html).replace(/<[^>]+>/g, '')
-
-/** 题干或解析里出现这些说法，说明这道题要对着材料/表格/公文才能做 */
-const DEPENDS_ON_MATERIAL =
-  /上述资料|上述材料|上述数据|所给资料|给定资料|从上述|从材料|根据材料|结合材料|材料中|资料中|根据表|结合表|表中所|表中数|该表|表格|图中|下图|上图|图所示|公文|定位|由表|数据来源|如资料/
 
 /** 「年份 + 统计指标」的问法是在查表，即使题干和解析都没提材料 */
 const ASKS_TABLE_DATA =
@@ -326,12 +323,22 @@ function main() {
     questionsWithMaterial: 0,
     broken: [] as string[],
     rescued: [] as string[],
+    materialNoise: [] as string[],
   }
   // 内容指纹：同样的源数据必然得到同样的版本号
   const content = createHash('sha256')
 
   const rows = src.prepare('SELECT * FROM questions ORDER BY id').all() as unknown as SrcRow[]
   stats.sourceRows = rows.length
+
+  // 材料引用组大小：同一份材料被多少道题挂。整节粘材料的组会大到离谱（几十题），
+  // 是「材料噪音」判定（见 material-noise.ts）的主要信号，提前扫一遍供逐题查表
+  const refCounts = new Map<string, number>()
+  for (const r of rows) {
+    for (const key of new Set(parseRefs(text(r.material_ref)).map((x) => x.key))) {
+      refCounts.set(key, (refCounts.get(key) ?? 0) + 1)
+    }
+  }
 
   out.exec('BEGIN')
   try {
@@ -385,17 +392,36 @@ function main() {
       // 分组键 = 全部引用键。资料分析通常是一份材料 5 道题，按它就能整组练习
       let materialId = refs.map((x) => x.key).join(',') || null
       let broken = 0
+      // 整节粘材料的噪音：非资料分析的超大材料组里，与材料没有依赖迹象的题
+      // 摘掉材料当独立题（判定与豁免清单见 material-noise.ts，fail-safe）
+      let noiseStripped = false
+      const groupSize = refs.reduce((m, x) => Math.max(m, refCounts.get(x.key) ?? 0), 0)
+      const noise = decideMaterial({
+        module: text(r.module),
+        groupSize,
+        qid: r.qid,
+        stemHtml: stem,
+        analysisHtml: analysis,
+        optionsHtml: normOptions.map((o) => o.html).join(''),
+        materialHtml: material,
+      })
+      if (material && !noise.keep) {
+        material = ''
+        materialId = null
+        noiseStripped = true
+        stats.materialNoise.push(r.qid)
+      }
       if (material) {
         stats.questionsWithMaterial++
-      } else if (refs.length) {
+      } else if (refs.length && !noiseStripped) {
         // 有引用却拿不到正文（源库 materials 表里缺这一份）。同一份引用会被挂到一整段题上，
         // 其中不少其实是独立题：题干具体、题干和解析里都没有「看材料」的迹象，就当作独立题，
         // 并清掉这个错误的引用；拿不准的一律按不可作答处理，不进练习。
         const stemText = plainText(stem).trim()
         const needsMaterial =
           stemText.length < 30 ||
-          DEPENDS_ON_MATERIAL.test(stemText) ||
-          DEPENDS_ON_MATERIAL.test(plainText(analysis)) ||
+          MATERIAL_DEPENDS.test(stemText) ||
+          MATERIAL_DEPENDS.test(plainText(analysis)) ||
           ASKS_TABLE_DATA.test(stemText)
         if (needsMaterial) {
           broken = 1
@@ -441,7 +467,7 @@ function main() {
         Number(r.freq) || 1,
       )
       for (const [seq, ref] of refs.entries()) {
-        if (ref.material && !broken) insertLink.run(r.qid, ref.material.mid, seq)
+        if (ref.material && !broken && !noiseStripped) insertLink.run(r.qid, ref.material.mid, seq)
       }
 
       stats.imported++
@@ -550,6 +576,7 @@ function main() {
   console.log(`库 ${(dbBytes / 1048576).toFixed(1)} MB，版本 ${version}，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒`)
   if (stats.problems.length) console.log(`问题 ${stats.problems.length} 条：`, stats.problems.slice(0, 5))
   console.log(`有材料引用但正文缺失：${stats.broken.length + stats.rescued.length} 题，其中 ${stats.broken.length} 题判为不可作答，${stats.rescued.length} 题是独立题`)
+  console.log(`摘除整节粘材料的噪音：${stats.materialNoise.length} 题（判定与审计豁免见 material-noise.ts）`)
   if (images.missing.length) console.log('缺失图片：', images.missing.map((m) => `${m.rel}（${m.uses} 处）`).join(', '))
   if (refUnmatched) console.log(`材料引用不在 materials 表里（蒸馏库用粉笔 id，靠题目内联正文）：${refUnmatched} 处`)
 }
