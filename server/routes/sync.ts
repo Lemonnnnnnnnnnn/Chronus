@@ -4,6 +4,7 @@ import type { SyncService } from '../sync/service'
 import { SyncNotConfiguredError } from '../sync/engine'
 import { GitHubError } from '../sync/github'
 import type { ApiDeps } from './index'
+import { setGitHubProxy } from '../sync/proxy'
 
 /** 访问令牌的形态：细粒度令牌以 github_pat_ 开头，字母数字和下划线；经典令牌以 ghp_ 开头 */
 const SaveToken = z.object({
@@ -21,6 +22,7 @@ const Install = z.object({ subject: z.enum(['xingce', 'shenlun']) })
  * GET    /api/sync/status          配置情况、上次同步、待推送数、题库版本和下载进度
  * PUT    /api/sync/token           保存令牌（先验证），随即同步一次
  * DELETE /api/sync/token           清除令牌
+ * PUT    /api/sync/proxy           保存 GitHub 代理地址（空串改回直连）
  * POST   /api/sync/run             立即同步
  * POST   /api/sync/bank/install    下载安装题库（后台进行，进度看 status）
  */
@@ -41,6 +43,16 @@ export function registerSync(api: Hono, deps: ApiDeps): void {
   })
 
   api.delete('/sync/token', async (c) => c.json(await sync().clearToken()))
+
+  api.put('/sync/proxy', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { url?: unknown }
+    const url = typeof body.url === 'string' ? body.url : ''
+    if (url.length > 300) return c.json({ error: 'invalid_proxy', message: '代理地址太长了' }, 400)
+    if (!setGitHubProxy(deps.db, url)) {
+      return c.json({ error: 'invalid_proxy', message: '代理地址要写成 http(s)://… 的形式，例如 http://127.0.0.1:7890' }, 400)
+    }
+    return c.json(sync().status())
+  })
 
   api.post('/sync/run', async (c) => {
     try {

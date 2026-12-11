@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Download, KeyRound, Link2Off, RefreshCw, RotateCcw } from 'lucide-react'
+import { Download, Globe, KeyRound, Link2Off, RefreshCw, RotateCcw } from 'lucide-react'
 import type { BankJob, BankState, SyncStatus } from '../../shared/types'
 import { ApiError, api } from '../lib/api'
 import { describeError } from '../lib/errors'
@@ -29,6 +29,8 @@ export default function SyncPanel({ onBankChange }: { onBankChange?: () => void 
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [token, setToken] = useState('')
   const [editing, setEditing] = useState(false)
+  const [proxyEditing, setProxyEditing] = useState(false)
+  const [proxyInput, setProxyInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<Message>(null)
 
@@ -126,6 +128,23 @@ export default function SyncPanel({ onBankChange }: { onBankChange?: () => void 
       setStatus(r.sync)
     } catch (err) {
       setMessage({ kind: 'bad', text: reason(err, '没有开始下载') })
+    }
+  }
+
+  const saveProxy = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      const s = await api.put<SyncStatus>('/api/sync/proxy', { url: proxyInput })
+      setStatus(s)
+      setProxyEditing(false)
+      setMessage({ kind: 'ok', text: s.proxy ? '代理已保存，之后同步和下载题库都走它。' : '已改回直连。' })
+    } catch (err) {
+      setMessage({ kind: 'bad', text: reason(err, '没有保存成功') })
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -248,6 +267,57 @@ export default function SyncPanel({ onBankChange }: { onBankChange?: () => void 
         <p className={`${styles.status} ${message.kind === 'bad' ? styles.bad : styles.ok}`} role={message.kind === 'bad' ? 'alert' : 'status'}>
           {message.text}
         </p>
+      )}
+
+      {proxyEditing ? (
+        <form className={styles.proxyForm} onSubmit={(e) => void saveProxy(e)}>
+          <input
+            className={styles.input}
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="代理地址"
+            placeholder="http://127.0.0.1:7890"
+            value={proxyInput}
+            onChange={(e) => setProxyInput(e.target.value)}
+          />
+          <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
+            保存
+          </button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setProxyEditing(false)}>
+            取消
+          </button>
+          <p className={`${styles.help} ${styles.proxyHelp}`}>
+            同步和题库下载都从这个 HTTP 代理过；留空保存就是改回直连。地址随做题记录一起同步，别的设备也用得上。
+          </p>
+        </form>
+      ) : (
+        <div className={styles.proxy}>
+          <div className={styles.proxyRow}>
+            <span className={styles.bankName}>代理</span>
+            <span className={styles.bankInfo}>
+              <span className={styles.bankMain}>
+                {status.proxy ? <span className="num">{status.proxy}</span> : '直连 GitHub'}
+              </span>
+              <span className={styles.bankSub}>
+                {status.proxy ? '同步和题库下载都从这个地址过' : '访问 GitHub 慢的话，填一个本地代理地址'}
+              </span>
+            </span>
+            <span className={styles.bankAction}>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  setProxyInput(status.proxy ?? '')
+                  setProxyEditing(true)
+                  setMessage(null)
+                }}
+              >
+                <Globe size={13} strokeWidth={1.75} aria-hidden />
+                {status.proxy ? '改代理' : '设置代理'}
+              </button>
+            </span>
+          </div>
+        </div>
       )}
 
       {status.configured && status.bank.length > 0 && (

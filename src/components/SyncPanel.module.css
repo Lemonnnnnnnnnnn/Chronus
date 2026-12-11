@@ -221,3 +221,39 @@
   min-width: 72px;
   text-align: right;
 }
+
+/* ---------- 代理 ---------- */
+/* 和题库一栏同样式的三栏行，放在题库上方；编辑时换成一行输入框 */
+.proxy {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.proxyRow {
+  display: grid;
+  grid-template-columns: 76px 1fr auto;
+  gap: 16px;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 0;
+}
+
+.proxyForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.proxyForm .input {
+  flex: 1 1 280px;
+  height: 34px;
+  font-size: 13px;
+}
+
+.proxyHelp {
+  flex-basis: 100%;
+}

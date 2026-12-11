@@ -6,6 +6,7 @@ import type { SecretStore } from '../secrets'
 import type { BankJob, BankJobState, BankState, BankUpdate, Subject, SyncReport, SyncStatus } from '../../shared/types'
 import { getDeviceId, getSyncedAt, getSyncError, pendingCount, runSync, SyncNotConfiguredError, type SyncEngineDeps } from './engine'
 import { createGitHub, GITHUB_TOKEN_NAME, GitHubError, type GitHubClient, type GitHubOptions } from './github'
+import { fetchForGitHub, getGitHubProxy } from './proxy'
 import { installBank, packageBytes, readBankPackage, type BankPackage, type InstallEvent } from './bank'
 
 /**
@@ -85,6 +86,7 @@ export class SyncService {
     return {
       configured: !!this.token,
       hint: this.token ? `····${this.token.slice(-4)}` : null,
+      proxy: getGitHubProxy(db),
       device: getDeviceId(db),
       repo: this.client('').name,
       busy: this.busy,
@@ -206,7 +208,12 @@ export class SyncService {
   }
 
   private client(token: string): GitHubClient {
-    return createGitHub({ token, fetchImpl: this.opts.fetchImpl, endpoint: this.opts.endpoint, repo: this.opts.repo })
+    return createGitHub({
+      token,
+      fetchImpl: fetchForGitHub(this.opts.db, this.opts.fetchImpl),
+      endpoint: this.opts.endpoint,
+      repo: this.opts.repo,
+    })
   }
 
   private async autoRun(): Promise<void> {

@@ -6,6 +6,7 @@ import type { SyncReport } from '../../shared/types'
 import type { SecretStore } from '../secrets'
 import { isUploadName } from '../ids'
 import { createGitHub, GITHUB_TOKEN_NAME, GitHubError, type GitHubClient, type GitHubOptions } from './github'
+import { fetchForGitHub } from './proxy'
 import { applyLines, countPending, mergeFile, monthOf, parseLines, pendingLines, type RecordLine } from './records'
 
 /**
@@ -115,7 +116,7 @@ export async function runSync(deps: SyncEngineDeps): Promise<SyncReport> {
   const token = await deps.secrets.get(GITHUB_TOKEN_NAME)
   if (!token) throw new SyncNotConfiguredError()
   const { db } = deps
-  const gh = createGitHub({ token, fetchImpl: deps.fetchImpl, endpoint: deps.endpoint, repo: deps.repo })
+  const gh = createGitHub({ token, fetchImpl: fetchForGitHub(db, deps.fetchImpl), endpoint: deps.endpoint, repo: deps.repo })
   try {
     const report = await sync(gh, db, deps.uploadsDir, started, now)
     write(db, KEYS.error, '')

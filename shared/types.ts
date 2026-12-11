@@ -550,6 +550,8 @@ export interface SyncStatus {
   configured: boolean
   /** 已保存令牌的末四位 */
   hint: string | null
+  /** GitHub 的 HTTP 代理地址，没配为 null */
+  proxy: string | null
   /** 本机在数据仓库里的目录名 */
   device: string
   /** owner/repo */
