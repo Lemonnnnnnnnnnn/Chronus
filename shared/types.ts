@@ -185,6 +185,8 @@ export interface TagInfo {
 
 /** 范围内某次作答的查询条件。modules / categories / durations 是「或」的关系（多选），几组之间是「且」 */
 export interface AttemptFilter {
+  /** 科目，默认行测；防止申论作答混入行测记录 */
+  subject?: Subject
   modules?: string[]
   categories?: string[]
   /** 只看打了这些标签（任一）的题；空 = 不限 */
@@ -598,4 +600,237 @@ export interface ExplainResponse {
   model: string
   /** true 表示是以前生成过、直接取出来的 */
   cached: boolean
+}
+
+// ---------- 申论 ----------
+
+/** 申论五大题型（固定展示顺序） */
+export const SHENLUN_MODULES = ['归纳概括', '综合分析', '提出对策', '贯彻执行', '文章写作'] as const
+
+export type ShenlunModule = (typeof SHENLUN_MODULES)[number]
+
+export interface ShenlunBankInfo {
+  version: string
+  papers: number
+  questions: number
+  modules: BankModule[]
+  years: BankFacet<number>[]
+  regions: BankFacet<string>[]
+  paperTypes: BankFacet<string>[]
+}
+
+export interface ShenlunPaperSummary {
+  id: string
+  paper: string
+  region: string
+  year: number
+  paperType: string
+  questionCount: number
+  /** 已作答过的不同题数 */
+  answeredCount: number
+}
+
+export interface ShenlunMaterial {
+  id: string
+  paperId: string
+  seq: number
+  title: string
+  bodyHtml: string
+}
+
+export interface ShenlunQuestionSummary {
+  qid: string
+  paperId: string
+  seq: number
+  module: ShenlunModule | string
+  category: string
+  stemPreview: string
+  requirements: string
+  score: number | null
+  wordLimit: number | null
+  wordLimitText: string | null
+  materialRefs: number[]
+  region: string
+  year: number
+  paper: string
+  paperType: string
+  hasRefAnswer: boolean
+  attemptCount: number
+  lastAnsweredAt: number | null
+  lastScoreRange: string | null
+  lastEstimatedScore: number | null
+  starred: boolean
+  tags: string[]
+}
+
+export interface ShenlunPaperDetail {
+  paper: ShenlunPaperSummary
+  materials: ShenlunMaterial[]
+  questions: ShenlunQuestionSummary[]
+}
+
+export interface ShenlunPaperQuestionNav {
+  qid: string
+  seq: number
+  module: string
+  category: string
+  score: number | null
+  answered: boolean
+}
+
+export interface ShenlunQuestionDetail {
+  qid: string
+  paperId: string
+  seq: number
+  module: ShenlunModule | string
+  category: string
+  stemHtml: string
+  requirements: string
+  score: number | null
+  wordLimit: number | null
+  wordLimitText: string | null
+  refAnswerHtml: string
+  analysisHtml: string
+  materialRefs: number[]
+  region: string
+  year: number
+  paper: string
+  paperType: string
+  materials: ShenlunMaterial[]
+  paperQuestions: ShenlunPaperQuestionNav[]
+}
+
+/** 单题补充参考答案（用户自填，存 app.db 并同步，绝不改只读题库） */
+export interface ShenlunRefAnswer {
+  id: string
+  qid: string
+  source: string
+  content: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** 个人自定义素材分类 */
+export interface ShenlunMaterialCategory {
+  id: string
+  name: string
+  sortOrder: number
+  count: number
+  updatedAt: number
+}
+
+/** 个人自定义 Markdown 素材 */
+export interface ShenlunStudyMaterial {
+  id: string
+  category: string
+  title: string
+  content: string
+  tags: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** 评分准则适用范围：global（通用）或申论五大题型之一 */
+export type ShenlunRubricScope = 'global' | ShenlunModule
+
+export interface ShenlunRubric {
+  id: string
+  scope: ShenlunRubricScope
+  title: string
+  content: string
+  enabled: boolean
+  sortOrder: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 本次 AI 批改用到的依据说明，前端明示给用户 */
+export interface ShenlunGradeBasis {
+  hasBankRef: boolean
+  userRefCount: number
+  refMode: 'with_ref' | 'material_only'
+  rubricCount: number
+  hasQuestionNote: boolean
+  materialScope: 'referenced' | 'all'
+}
+
+/** 申论 AI 批改结果（结构清晰，不做关键词打勾） */
+export interface ShenlunGrade {
+  /** 建议分数区间或分档（严格按本题满分，不虚构官方细则） */
+  scoreRange: string
+  /** 分档评价，如「一类上」「中等偏上」「待提升」 */
+  tier: string
+  /** 估算参考分（便于统计得分率，无法量化时为 null） */
+  estimatedScore: number | null
+  /** 总体评价 */
+  overall: string
+  /** 优点 */
+  strengths: string[]
+  /** 主要不足 */
+  weaknesses: string[]
+  /** 具体修改建议 */
+  suggestions: string[]
+  /** 结合参考答案（或给定材料）的对比点评 */
+  referenceComparison: string
+  /** 针对用户自设评分准则的逐条对照点评（无准则时为空） */
+  rubricNotes: string[]
+}
+
+/** 存在 attempts.score_json 里的批改快照 */
+export interface ShenlunGradeRecord {
+  grade: ShenlunGrade
+  model: string
+  basis: ShenlunGradeBasis
+  gradedAt: number
+  questionNote?: string
+}
+
+/** 申论一次作答记录 */
+export interface ShenlunAttempt {
+  id: string
+  sessionId: string
+  qid: string
+  paperId: string
+  paper: string
+  seq: number
+  module: string
+  category: string
+  region: string | null
+  year: number | null
+  score: number | null
+  wordLimit: number | null
+  stemPreview: string
+  answerText: string
+  wordCount: number
+  timeMs: number
+  answeredAt: number
+  grade: ShenlunGradeRecord | null
+}
+
+export interface ShenlunGradeResponse {
+  record: ShenlunGradeRecord
+  cached: boolean
+  attempt: ShenlunAttempt
+}
+
+export interface ShenlunStatsModule {
+  module: string
+  attempts: number
+  uniqueQuestions: number
+  avgMs: number | null
+  avgWords: number | null
+  gradedCount: number
+  /** 已批改作答的平均估算得分率（0–1）；无有效分值时为 null */
+  avgScoreRate: number | null
+}
+
+export interface ShenlunStats {
+  totalAttempts: number
+  uniqueQuestions: number
+  totalTimeMs: number
+  avgMs: number | null
+  avgWords: number | null
+  gradedCount: number
+  avgScoreRate: number | null
+  byModule: ShenlunStatsModule[]
 }

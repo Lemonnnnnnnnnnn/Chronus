@@ -22,26 +22,24 @@ export interface Reveal {
   deep: DeepNotes | null
 }
 
-/** 从已加载的题库里取答案和解析；题库没装或版本换了导致找不到时返回 null */
+/** 从行测题库里取答案和解析；题库没装或版本换了导致找不到时返回 null（申论走独立接口，不查行测列） */
 export function revealQuestion(banks: Record<string, Bank>, qid: string): Reveal | null {
-  for (const bank of Object.values(banks)) {
-    if (!bank.ready) continue
-    const r = bank.get<AnswerRow>(
-      'SELECT answer, analysis, doubt, verified, ask_model, reasoning, fastest, pitfalls, mother FROM questions WHERE qid = ?',
-      qid,
-    )
-    if (!r) continue
-    const deep =
-      r.ask_model || r.reasoning || r.fastest || r.pitfalls || r.mother
-        ? {
-            askModel: r.ask_model ?? '',
-            reasoning: r.reasoning ?? '',
-            fastest: r.fastest ?? '',
-            pitfalls: r.pitfalls ?? '',
-            mother: r.mother ?? '',
-          }
-        : null
-    return { answer: r.answer, analysis: r.analysis ?? '', doubt: r.doubt, verified: !!r.verified, deep }
-  }
-  return null
+  const bank = banks.xingce
+  if (!bank?.ready) return null
+  const r = bank.get<AnswerRow>(
+    'SELECT answer, analysis, doubt, verified, ask_model, reasoning, fastest, pitfalls, mother FROM questions WHERE qid = ?',
+    qid,
+  )
+  if (!r) return null
+  const deep =
+    r.ask_model || r.reasoning || r.fastest || r.pitfalls || r.mother
+      ? {
+          askModel: r.ask_model ?? '',
+          reasoning: r.reasoning ?? '',
+          fastest: r.fastest ?? '',
+          pitfalls: r.pitfalls ?? '',
+          mother: r.mother ?? '',
+        }
+      : null
+  return { answer: r.answer, analysis: r.analysis ?? '', doubt: r.doubt, verified: !!r.verified, deep }
 }

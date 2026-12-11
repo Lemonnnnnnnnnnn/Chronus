@@ -20,18 +20,15 @@ interface PublicRow {
   verified: number
 }
 
-/** 在已加载的题库里按 id 找题 */
+/** 在行测题库里按 id 找题（申论题表结构不同，走 /api/shenlun/* 接口） */
 export function findQuestion(deps: ApiDeps, qid: string): PublicRow | null {
-  for (const bank of Object.values(deps.banks)) {
-    if (!bank.ready) continue
-    const r = bank.get<PublicRow>(
-      `SELECT qid, module, category, kadian, region, year, paper, qtype, stem, options, material, has_image, verified
-         FROM questions WHERE qid = ?`,
-      qid,
-    )
-    if (r) return r
-  }
-  return null
+  const bank = deps.banks.xingce
+  if (!bank?.ready) return null
+  return bank.get<PublicRow>(
+    `SELECT qid, module, category, kadian, region, year, paper, qtype, stem, options, material, has_image, verified
+       FROM questions WHERE qid = ?`,
+    qid,
+  )
 }
 
 /** 题目内容：提交之前能看到的，不含答案和解析 */

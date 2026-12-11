@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import { migrate } from './migrate'
+import { migrate, migrations } from './migrate'
 
 /**
  * 迁移 13（tag-module）：给标签行补 module 列（标签按大类隔离），存量附着行按
@@ -71,12 +71,12 @@ test('迁移 13：标签行补 module，存量行按作答/会话清单回填，
   db.close()
 })
 
-test('迁移 13 对已是最新结构的库是空操作（幂等）', () => {
+test('迁移对已是最新结构的库是空操作（幂等）', () => {
   const db = new DatabaseSync(':memory:')
   db.exec('CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)')
   const mark = db.prepare('INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)')
-  for (let i = 1; i <= 13; i++) mark.run(i, `m${i}`, 0)
+  for (const m of migrations) mark.run(m.id, m.name, 0)
   migrate(db)
-  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n, 13)
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n, migrations.length)
   db.close()
 })

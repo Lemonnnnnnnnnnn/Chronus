@@ -309,6 +309,63 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       WHERE qid != '' AND module = '';
     `,
   },
+  {
+    id: 14,
+    name: 'shenlun-module',
+    // 申论模块持久化表（均采用单列主键 id + updated_at + deleted，接入跨设备同步）：
+    //   shenlun_ref_answers          —— 单题补充参考答案（用户自填，绝不修改只读题库）
+    //   shenlun_material_categories  —— 个人素材库自定义分类
+    //   shenlun_materials            —— 个人自定义 Markdown 素材（正文支持 uploads 配图）
+    //   shenlun_rubrics              —— 可选评分准则（global 通用或五大题型，AI 批改时读取）
+    sql: `
+      CREATE TABLE shenlun_ref_answers (
+        id TEXT PRIMARY KEY,
+        qid TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX shenlun_ref_answers_qid ON shenlun_ref_answers (qid, created_at) WHERE deleted = 0;
+
+      CREATE TABLE shenlun_material_categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX shenlun_material_categories_order ON shenlun_material_categories (sort_order, created_at) WHERE deleted = 0;
+
+      CREATE TABLE shenlun_materials (
+        id TEXT PRIMARY KEY,
+        category TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX shenlun_materials_updated ON shenlun_materials (updated_at DESC) WHERE deleted = 0;
+      CREATE INDEX shenlun_materials_category ON shenlun_materials (category) WHERE deleted = 0;
+
+      CREATE TABLE shenlun_rubrics (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL DEFAULT 'global',
+        title TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX shenlun_rubrics_scope ON shenlun_rubrics (scope, sort_order, created_at) WHERE deleted = 0;
+    `,
+  },
 ]
 
 export function migrate(db: DatabaseSync): void {

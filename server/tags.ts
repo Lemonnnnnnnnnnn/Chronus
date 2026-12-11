@@ -62,33 +62,31 @@ export function tagsOfMany(db: DatabaseSync, qids: string[]): Map<string, string
 
 /**
  * 标签条目：一行 = 一个（大类, 名字）组合的使用数。同名标签可以分属不同大类（各自独立），
- * 所以同一名字可能出现多行。不带 module：全部条目（标签管理按大类分组展示）；
- * 带 module：只列这个大类的（打标补全的选项池）。
- * 只在标签池里（还没挂到任何题上，见 addTag）的条目也列出，数目是 0。
+ * 按科目隔离（默认行测），防止申论标签混入行测的标签管理与筛选。
  */
-export function allTags(db: DatabaseSync, module?: string): TagInfo[] {
+export function allTags(db: DatabaseSync, module?: string, subject: 'xingce' | 'shenlun' = 'xingce'): TagInfo[] {
   if (module !== undefined) {
     return rows<TagInfo>(
       db,
       `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
-         FROM question_tags WHERE deleted = 0 AND module = ? GROUP BY tag
+         FROM question_tags WHERE deleted = 0 AND subject = ? AND module = ? GROUP BY tag
         ORDER BY count DESC, tag`,
+      subject,
       module,
     )
   }
   return rows<TagInfo>(
     db,
     `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
-       FROM question_tags WHERE deleted = 0 GROUP BY tag, module
+       FROM question_tags WHERE deleted = 0 AND subject = ? GROUP BY tag, module
       ORDER BY count DESC, tag`,
+    subject,
   )
 }
 
 /**
  * 新增一个标签条目：建一条「池行」（qid = ''，还没挂到任何题上），先让它出现在
  * 对应大类的补全和标签管理里，之后在哪道题上打标时才生成真实的题行。
- * 池行全局一行一名（id = ':' + 名字）：别的.module 里已有同名池行时，把它挪到这次要的大类——
- * 池行只是「打算用」的占位（数目恒为 0），最新一次的归属意图说了算；附着行不受影响。
  */
 export function addTag(
   db: DatabaseSync,
@@ -96,30 +94,30 @@ export function addTag(
   module = '',
   /** 测试里注入，好构造先后 */
   now: number = Date.now(),
+  subject: 'xingce' | 'shenlun' = 'xingce',
 ): { tag: string; existed: boolean } {
   const [name] = normalizeTags([tag])
   if (!name) throw new Error('empty tag')
   const exists = row<{ n: number }>(
     db,
-    'SELECT 1 AS n FROM question_tags WHERE tag = ? AND module = ? AND deleted = 0',
+    'SELECT 1 AS n FROM question_tags WHERE tag = ? AND module = ? AND subject = ? AND deleted = 0',
     name,
     module,
+    subject,
   )
   if (exists) return { tag: name, existed: true }
-  // 科目目前只有行测有题库，池行先都记行测；申论标签池到时候按科目拆
+  // 行测池行沿用 `:${name}` 兼容旧同步记录；申论池行带科目前缀，避免两科同名池行主键碰撞
+  const poolId = subject === 'xingce' ? `:${name}` : `${subject}::${name}`
   db.prepare(
     `INSERT INTO question_tags (id, qid, tag, subject, module, created_at, updated_at, deleted)
-     VALUES (?, '', ?, 'xingce', ?, ?, ?, 0)
-     ON CONFLICT(id) DO UPDATE SET deleted = 0, module = excluded.module, updated_at = excluded.updated_at`,
-  ).run(`:${name}`, name, module, now, now)
+     VALUES (?, '', ?, ?, ?, ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET deleted = 0, module = excluded.module, subject = excluded.subject, updated_at = excluded.updated_at`,
+  ).run(poolId, name, subject, module, now, now)
   return { tag: name, existed: false }
 }
 
 /**
- * 大类内全局改名：这个大类里每条 (qid, from) 都变成 (qid, to)。同步的记录按 id（qid:tag）走，
- * 主键不能变，所以改名写成「旧行软删 + 新行落位」两条记录，别的设备并进来才不会残留旧标签。
- * 目标标签在同一题上已存在时（不管它属于哪个大类——同题同名单行），旧行软删就够了，两个标签合并成一个。
- * 池行撞上别的.module 的同名池行时，落位语句原地征用（挪到本大类），和 addTag 同一条规矩。
+ * 大类内全局改名：这个大类里每条 (qid, from) 都变成 (qid, to)。按科目隔离（默认行测）。
  */
 export function renameTag(
   db: DatabaseSync,
@@ -128,18 +126,20 @@ export function renameTag(
   module = '',
   /** 测试里注入，好构造先后 */
   now: number = Date.now(),
+  subject: 'xingce' | 'shenlun' = 'xingce',
 ): { renamed: number; merged: number } {
   const source = rows<{ id: string; qid: string; subject: string; created_at: number }>(
     db,
-    'SELECT id, qid, subject, created_at FROM question_tags WHERE tag = ? AND module = ? AND deleted = 0',
+    'SELECT id, qid, subject, created_at FROM question_tags WHERE tag = ? AND module = ? AND subject = ? AND deleted = 0',
     from,
     module,
+    subject,
   )
   let renamed = 0
   let merged = 0
   db.exec('BEGIN')
   try {
-    const hasTarget = db.prepare('SELECT 1 AS n FROM question_tags WHERE qid = ? AND tag = ? AND deleted = 0')
+    const hasTarget = db.prepare('SELECT 1 AS n FROM question_tags WHERE qid = ? AND tag = ? AND subject = ? AND deleted = 0')
     const retire = db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0')
     const place = db.prepare(
       `INSERT INTO question_tags (id, qid, tag, subject, module, created_at, updated_at, deleted)
@@ -148,12 +148,13 @@ export function renameTag(
     )
     for (const r of source) {
       retire.run(now, r.id)
-      if (hasTarget.get(r.qid, to)) {
+      if (hasTarget.get(r.qid, to, r.subject)) {
         merged++
         continue
       }
+      const nextId = r.qid === '' ? (r.subject === 'xingce' ? `:${to}` : `${r.subject}::${to}`) : `${r.qid}:${to}`
       // created_at 保留：界面按添加顺序排，改名不打乱
-      place.run(`${r.qid}:${to}`, r.qid, to, r.subject, module, r.created_at, now)
+      place.run(nextId, r.qid, to, r.subject, module, r.created_at, now)
       renamed++
     }
     db.exec('COMMIT')
@@ -165,22 +166,25 @@ export function renameTag(
 }
 
 /**
- * 全局删除一个标签条目：这个大类里所有在用的行软删，留删除记录随同步走。
- * 别的大类里的同名标签是独立条目，不受影响。
+ * 全局删除一个标签条目：这个科目该大类里所有在用的行软删，留删除记录随同步走。
  */
-export function deleteTag(db: DatabaseSync, tag: string, module = '', now: number = Date.now()): number {
+export function deleteTag(
+  db: DatabaseSync,
+  tag: string,
+  module = '',
+  now: number = Date.now(),
+  subject: 'xingce' | 'shenlun' = 'xingce',
+): number {
   return Number(
-    db.prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE tag = ? AND module = ? AND deleted = 0')
-      .run(now, tag, module)
+    db
+      .prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE tag = ? AND module = ? AND subject = ? AND deleted = 0')
+      .run(now, tag, module, subject)
       .changes,
   )
 }
 
 /**
- * 归类：把一个标签条目（某大类下的同名标签，含池行）整体挪到另一个大类。
- * 原地改 module：id（qid:tag）不变，同步层按同一行覆盖，别的设备收到的是普通更新；
- * 挪过去撞上目标大类的同名条目时自动合并成一条（同题同名单行，行之间不打架）。
- * 未归类（module = ''）的存量标签和放错大类的标签都靠它归队。
+ * 归类：把一个标签条目（某大类下的同名标签，含池行）整体挪到另一个大类。按科目隔离。
  */
 export function classifyTag(
   db: DatabaseSync,
@@ -189,11 +193,13 @@ export function classifyTag(
   to: string,
   /** 测试里注入，好构造先后 */
   now: number = Date.now(),
+  subject: 'xingce' | 'shenlun' = 'xingce',
 ): number {
   if (from === to) return 0
   return Number(
-    db.prepare('UPDATE question_tags SET module = ?, updated_at = ? WHERE tag = ? AND module = ? AND deleted = 0')
-      .run(to, now, tag, from)
+    db
+      .prepare('UPDATE question_tags SET module = ?, updated_at = ? WHERE tag = ? AND module = ? AND subject = ? AND deleted = 0')
+      .run(to, now, tag, from, subject)
       .changes,
   )
 }

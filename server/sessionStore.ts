@@ -68,25 +68,31 @@ export function getSession(db: DatabaseSync, id: string): SessionRow | null {
   return row<SessionRow>(db, 'SELECT * FROM sessions WHERE id = ? AND deleted = 0', id)
 }
 
-/** 没答完的会话。题目清单跟着同步，绝大多数会话都能接着练；还没有清单的（同步未拉到、或旧版本设备创建的）接不上，先不列 */
-export function listActiveSessions(db: DatabaseSync): Session[] {
+/** 没答完的会话。按科目隔离（默认行测）；题目清单跟着同步，绝大多数会话都能接着练 */
+export function listActiveSessions(db: DatabaseSync, subject: 'xingce' | 'shenlun' = 'xingce'): Session[] {
   return rows<SessionRow>(
     db,
     `SELECT s.* FROM sessions s
-       WHERE s.status = 'active' AND s.deleted = 0 AND s.ephemeral = 0
+       WHERE s.status = 'active' AND s.deleted = 0 AND s.ephemeral = 0 AND s.subject = ?
          AND EXISTS (SELECT 1 FROM session_questions q WHERE q.session_id = s.id)
        ORDER BY s.started_at DESC`,
+    subject,
   ).map((r) => toSession(db, r))
 }
 
-/** 已结束的练习会话（题组），新的在前；带着每组涉及的模块清单给列表展示，另有总数好翻页。
+/** 已结束的练习会话（题组），新的在前；按科目隔离（默认行测）；带着每组涉及的模块清单给列表展示，另有总数好翻页。
  *  scope 里的模块、大类用来收窄列表：题面清单或作答记录里有匹配的题就算这一组 */
-export function listDoneSessions(db: DatabaseSync, limit: number, offset: number, scope?: { modules?: string[]; categories?: string[] }): SessionPage {
+export function listDoneSessions(
+  db: DatabaseSync,
+  limit: number,
+  offset: number,
+  scope?: { modules?: string[]; categories?: string[]; subject?: 'xingce' | 'shenlun' },
+): SessionPage {
   const where: string[] = [
-    `s.deleted = 0 AND s.status IN ('done', 'abandoned') AND s.ephemeral = 0
+    `s.deleted = 0 AND s.status IN ('done', 'abandoned') AND s.ephemeral = 0 AND s.subject = ?
       AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.id AND a.deleted = 0)`,
   ]
-  const args: string[] = []
+  const args: string[] = [scope?.subject ?? 'xingce']
   // 每组筛选各自内部是「或」，两组之间是「且」，和作答记录页的口径一致。
   // 同步来的会话没有题目清单，所以题面清单、作答记录两边任一命中就算
   for (const [column, values] of [

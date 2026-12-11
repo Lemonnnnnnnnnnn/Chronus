@@ -1,12 +1,13 @@
 import type { Bank } from './bank'
-import type { BankInfo, PaperInfo } from '../shared/types'
+import { SHENLUN_MODULES, type BankInfo, type PaperInfo } from '../shared/types'
 
 /** 模块的固定展示顺序（大致按行测卷面顺序） */
 export const MODULE_ORDER = ['常识判断', '政治理论', '言语理解与表达', '数量关系', '判断推理', '资料分析']
 
-const rank = (m: string) => {
-  const i = MODULE_ORDER.indexOf(m)
-  return i < 0 ? MODULE_ORDER.length : i
+const rank = (m: string, subject: 'xingce' | 'shenlun') => {
+  const order: readonly string[] = subject === 'shenlun' ? SHENLUN_MODULES : MODULE_ORDER
+  const i = order.indexOf(m)
+  return i < 0 ? order.length : i
 }
 
 /** 题库里的一套套真题：卷名、年份、地区、可作答题数。新的在前、题多的在前 */
@@ -21,15 +22,45 @@ export function papersInfo(bank: Bank): PaperInfo[] {
     .map((p) => ({ paper: p.paper, region: p.region ?? '', year: p.year ?? 0, questions: p.questions }))
 }
 
-/** 题库概览：各模块和大类的可作答题数、可选的年份和地区 */
+/** 题库概览：各模块和大类的可作答题数、可选的年份和地区（行测 / 申论各自按自身表结构查） */
 export function bankInfo(bank: Bank): BankInfo {
+  const subject = bank.info?.subject ?? 'xingce'
+  if (subject === 'shenlun') {
+    const rows = bank.query<{ module: string; category: string; n: number }>(
+      'SELECT module, category, COUNT(*) AS n FROM questions GROUP BY 1, 2 ORDER BY 3 DESC',
+    )
+    const byModule = new Map<string, { category: string; count: number }[]>()
+    for (const r of rows) byModule.set(r.module, [...(byModule.get(r.module) ?? []), { category: r.category, count: r.n }])
+    const modules = [...byModule.entries()]
+      .sort((a, b) => rank(a[0], 'shenlun') - rank(b[0], 'shenlun'))
+      .map(([module, categories]) => ({
+        module,
+        count: categories.reduce((s, c) => s + c.count, 0),
+        categories,
+      }))
+    const years = bank.query<{ value: number; count: number }>(
+      'SELECT year AS value, COUNT(*) AS count FROM questions WHERE year > 0 GROUP BY year ORDER BY year DESC',
+    )
+    const regions = bank.query<{ value: string; count: number }>(
+      "SELECT region AS value, COUNT(*) AS count FROM questions WHERE region != '' GROUP BY region ORDER BY count DESC, value",
+    )
+    return {
+      subject: 'shenlun',
+      version: bank.info?.version ?? '',
+      questions: modules.reduce((s, m) => s + m.count, 0),
+      modules,
+      years,
+      regions,
+    }
+  }
+
   const rows = bank.query<{ module: string; category: string; n: number }>(
     'SELECT module, category, COUNT(*) AS n FROM questions WHERE broken = 0 GROUP BY 1, 2 ORDER BY 3 DESC',
   )
   const byModule = new Map<string, { category: string; count: number }[]>()
   for (const r of rows) byModule.set(r.module, [...(byModule.get(r.module) ?? []), { category: r.category, count: r.n }])
   const modules = [...byModule.entries()]
-    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .sort((a, b) => rank(a[0], 'xingce') - rank(b[0], 'xingce'))
     .map(([module, categories]) => ({
       module,
       count: categories.reduce((s, c) => s + c.count, 0),

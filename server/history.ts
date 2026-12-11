@@ -100,9 +100,9 @@ export function deleteAttempts(db: DatabaseSync, ids: string[]): number {
 }
 
 function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[] } {
-  // 临时重练的作答不进作答记录页， neighbors 沿列表走也就不会碰列它
-  const where: string[] = ['a.deleted = 0', 's.deleted = 0', 'a.ephemeral = 0']
-  const args: (string | number)[] = []
+  // 临时重练的作答不进作答记录页；按科目隔离（默认行测），防止申论作答混入行测记录
+  const where: string[] = ['a.deleted = 0', 's.deleted = 0', 'a.ephemeral = 0', 'a.subject = ?']
+  const args: (string | number)[] = [f.subject ?? 'xingce']
   const inList = (column: string, values: (string | number)[] | undefined): void => {
     if (!values?.length) return
     where.push(`${column} IN (${values.map(() => '?').join(',')})`)

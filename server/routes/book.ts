@@ -33,28 +33,44 @@ const Neighbors = z.object({
   tags: z.array(z.string()).optional(),
 })
 
-/** 这道题属于哪个科目：答过就从作答记录里取，没答过就到题库里找。两边都没有返回 null */
+/** 这道题（或申论给定材料 id）属于哪个科目：答过就从作答记录里取，没答过就到题库里找。两边都没有返回 null */
 export function subjectOf(deps: ApiDeps, qid: string): string | null {
   const attempted = rows<{ subject: string }>(deps.db, 'SELECT subject FROM attempts WHERE qid = ? AND deleted = 0 LIMIT 1', qid)[0]
   if (attempted) return attempted.subject
   for (const [subject, bank] of Object.entries(deps.banks)) {
-    if (bank.ready && bank.get('SELECT 1 AS n FROM questions WHERE qid = ?', qid)) return subject
+    if (!bank.ready) continue
+    if (bank.get('SELECT 1 AS n FROM questions WHERE qid = ?', qid)) return subject
+    // 申论材料的划词批注按套卷+材料维度锚定（qid 传入 material.id）
+    if (subject === 'shenlun' && bank.get('SELECT 1 AS n FROM materials WHERE id = ?', qid)) return 'shenlun'
   }
   return null
 }
 
-/** 到题库里查一批题的模块、大类和题型 */
-function bankMeta(deps: ApiDeps, qids: string[]): Map<string, { module: string; category: string; qtype?: string }> {
+/** 到行测题库里查一批题的模块、大类和题型（申论题库无 qtype 列，按科目分别查） */
+function bankMeta(
+  deps: ApiDeps,
+  qids: string[],
+  subject: 'xingce' | 'shenlun' = 'xingce',
+): Map<string, { module: string; category: string; qtype?: string }> {
   const out = new Map<string, { module: string; category: string; qtype?: string }>()
-  for (const bank of Object.values(deps.banks)) {
-    if (!bank.ready) continue
-    for (let i = 0; i < qids.length; i += 500) {
-      const part = qids.slice(i, i + 500)
+  const bank = deps.banks[subject]
+  if (!bank?.ready) return out
+  for (let i = 0; i < qids.length; i += 500) {
+    const part = qids.slice(i, i + 500)
+    const placeholders = part.map(() => '?').join(',')
+    if (subject === 'xingce') {
       for (const q of bank.query<{ qid: string; module: string; category: string; qtype: string }>(
-        `SELECT qid, module, category, qtype FROM questions WHERE qid IN (${part.map(() => '?').join(',')})`,
+        `SELECT qid, module, category, qtype FROM questions WHERE qid IN (${placeholders})`,
         ...part,
       )) {
         out.set(q.qid, { module: q.module ?? '', category: q.category ?? '', qtype: q.qtype })
+      }
+    } else {
+      for (const q of bank.query<{ qid: string; module: string; category: string }>(
+        `SELECT qid, module, category FROM questions WHERE qid IN (${placeholders})`,
+        ...part,
+      )) {
+        out.set(q.qid, { module: q.module ?? '', category: q.category ?? '' })
       }
     }
   }
@@ -85,7 +101,12 @@ export function registerBook(api: Hono, deps: ApiDeps): void {
     return c.json(bookNeighbors(deps.db, (qids) => bankMeta(deps, qids), qid, { source, modules, categories, qtypes, durations, tags }))
   })
 
-  api.get('/book', (c) => c.json({ questions: listBook(deps.db, (qids) => bankMeta(deps, qids)) } satisfies { questions: BookQuestion[] }))
+  api.get('/book', (c) => {
+    const subject = c.req.query('subject') === 'shenlun' ? 'shenlun' : 'xingce'
+    return c.json({
+      questions: listBook(deps.db, (qids) => bankMeta(deps, qids, subject), subject),
+    } satisfies { questions: BookQuestion[] })
+  })
 
   api.get('/book/guessed', (c) => c.json({ qids: guessedQids(deps.db) } satisfies { qids: string[] }))
 

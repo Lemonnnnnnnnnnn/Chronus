@@ -10,17 +10,21 @@ const Put = z.object({
   tags: z.array(z.string().max(200)).max(100),
 })
 
+const SubjectSchema = z.enum(['xingce', 'shenlun']).default('xingce')
+
 /** 标签管理的改名：module 是标签所在的大类（'' = 未归类），改名只发生在这个大类里 */
 const Rename = z.object({
   from: z.string().min(1).max(200),
   to: z.string().min(1).max(200),
   module: z.string().max(100).optional(),
+  subject: SubjectSchema.optional(),
 })
 
 /** 标签管理的新增：只进标签池，不挂题；module 是要归到的大类 */
 const Add = z.object({
   tag: z.string().min(1).max(200),
   module: z.string().max(100).optional(),
+  subject: SubjectSchema.optional(),
 })
 
 /** 归类：把某大类下的标签（含池行）整体挪到另一个大类；from/to 都是 '' 表示未归类 */
@@ -28,6 +32,7 @@ const Classify = z.object({
   tag: z.string().min(1).max(200),
   from: z.string().max(100),
   to: z.string().max(100),
+  subject: SubjectSchema.optional(),
 })
 
 /** 大类名来自题库，不是用户手打的自由文本，只去空白 */
@@ -61,14 +66,15 @@ function moduleOf(deps: ApiDeps, qid: string): string {
 export function registerTags(api: Hono, deps: ApiDeps): void {
   api.get('/tags', (c) => {
     const module = c.req.query('module')
-    const tags = module === undefined ? allTags(deps.db) : allTags(deps.db, module)
+    const subject = c.req.query('subject') === 'shenlun' ? 'shenlun' : 'xingce'
+    const tags = module === undefined ? allTags(deps.db, undefined, subject) : allTags(deps.db, module, subject)
     return c.json({ tags } satisfies { tags: ReturnType<typeof allTags> })
   })
 
   api.post('/tags', async (c) => {
     const parsed = Add.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: 'invalid_body', details: parsed.error.issues }, 400)
-    const r = addTag(deps.db, parsed.data.tag, trimModule(parsed.data.module))
+    const r = addTag(deps.db, parsed.data.tag, trimModule(parsed.data.module), Date.now(), parsed.data.subject ?? 'xingce')
     if (!r.existed) deps.sync.notify()
     return c.json(r)
   })
@@ -79,7 +85,7 @@ export function registerTags(api: Hono, deps: ApiDeps): void {
     const [from] = normalizeTags([parsed.data.from])
     const [to] = normalizeTags([parsed.data.to])
     if (!from || !to || from === to) return c.json({ error: 'invalid_body' }, 400)
-    const r = renameTag(deps.db, from, to, trimModule(parsed.data.module))
+    const r = renameTag(deps.db, from, to, trimModule(parsed.data.module), Date.now(), parsed.data.subject ?? 'xingce')
     if (r.renamed + r.merged) deps.sync.notify()
     return c.json(r)
   })
@@ -92,7 +98,7 @@ export function registerTags(api: Hono, deps: ApiDeps): void {
     const from = trimModule(parsed.data.from)
     const to = trimModule(parsed.data.to)
     if (!tag || from === to) return c.json({ error: 'invalid_body' }, 400)
-    const moved = classifyTag(deps.db, tag, from, to)
+    const moved = classifyTag(deps.db, tag, from, to, Date.now(), parsed.data.subject ?? 'xingce')
     if (moved) deps.sync.notify()
     return c.json({ moved })
   })
@@ -100,7 +106,8 @@ export function registerTags(api: Hono, deps: ApiDeps): void {
   api.delete('/tags', (c) => {
     const [tag] = normalizeTags([c.req.query('tag') ?? ''])
     if (!tag) return c.json({ error: 'invalid_query' }, 400)
-    const deleted = deleteTag(deps.db, tag, trimModule(c.req.query('module')))
+    const subject = c.req.query('subject') === 'shenlun' ? 'shenlun' : 'xingce'
+    const deleted = deleteTag(deps.db, tag, trimModule(c.req.query('module')), Date.now(), subject)
     if (deleted) deps.sync.notify()
     return c.json({ deleted })
   })

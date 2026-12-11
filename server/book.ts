@@ -36,8 +36,8 @@ const lastWrongAt = (db: DatabaseSync, qid: string): number =>
 /** 错题本成员：最近一次做错晚于移出的时间。没移出过（wrong_off_at = 0）的做错过就在 */
 const inWrongBookOf = (m: MarkRow | null, wrongAt: number): boolean => wrongAt > (m?.wrong_off_at ?? 0)
 
-/** 每道题的练习状态，组卷时用：做没做过、在错题本/收藏里、是不是不再练习；标签用来按范围收窄 */
-export function questionStatus(db: DatabaseSync): QuestionStatus {
+/** 每道题的练习状态，组卷时用：做没做过、在错题本/收藏里、是不是不再练习；标签用来按范围收窄（默认只查行测，避免被申论污染） */
+export function questionStatus(db: DatabaseSync, subject: 'xingce' | 'shenlun' = 'xingce'): QuestionStatus {
   const seen = new Set<string>()
   const wrong = new Set<string>()
   const wrongAt = new Map<string, number>()
@@ -45,7 +45,8 @@ export function questionStatus(db: DatabaseSync): QuestionStatus {
     db,
     `SELECT qid, MAX(result = 'wrong') AS wrong,
             MAX(CASE WHEN result = 'wrong' THEN COALESCE(answered_at, updated_at) ELSE 0 END) AS wrong_at
-       FROM attempts WHERE deleted = 0 AND ephemeral = 0 GROUP BY qid`,
+       FROM attempts WHERE deleted = 0 AND ephemeral = 0 AND subject = ? GROUP BY qid`,
+    subject,
   )) {
     seen.add(r.qid)
     if (r.wrong) {
@@ -56,7 +57,11 @@ export function questionStatus(db: DatabaseSync): QuestionStatus {
   const starred = new Set<string>()
   const retired = new Set<string>()
   const guessed = new Set<string>()
-  const marks = rows<MarkRow>(db, 'SELECT qid, state, retired, starred, wrong_off, wrong_off_at, guessed FROM favorites WHERE deleted = 0')
+  const marks = rows<MarkRow>(
+    db,
+    'SELECT qid, state, retired, starred, wrong_off, wrong_off_at, guessed FROM favorites WHERE deleted = 0 AND subject = ?',
+    subject,
+  )
   for (const m of marks) {
     if (m.starred) starred.add(m.qid)
     // 移出之后又做错过：自动回到错题本
@@ -67,7 +72,11 @@ export function questionStatus(db: DatabaseSync): QuestionStatus {
   const book = new Set([...wrong, ...starred])
   // 标签是筛选维度：组卷带 tags 范围时用它判断候选题，不影响练习池本身
   const tags = new Map<string, Set<string>>()
-  for (const r of rows<{ qid: string; tag: string }>(db, 'SELECT qid, tag FROM question_tags WHERE deleted = 0')) {
+  for (const r of rows<{ qid: string; tag: string }>(
+    db,
+    'SELECT qid, tag FROM question_tags WHERE deleted = 0 AND subject = ?',
+    subject,
+  )) {
     const set = tags.get(r.qid)
     if (set) set.add(r.tag)
     else tags.set(r.qid, new Set([r.tag]))
@@ -144,9 +153,11 @@ export function setBookMark(
   return { qid, starred, inWrongBook: inWrongBookOf(saved, wrongAt), retired, guessed }
 }
 
-/** 所有标了「蒙对」的题：小结页打开时一次性拿全，标记过的行亮着开关 */
+/** 所有标了「蒙对」的行测题：小结页打开时一次性拿全，标记过的行亮着开关 */
 export function guessedQids(db: DatabaseSync): string[] {
-  return rows<{ qid: string }>(db, 'SELECT qid FROM favorites WHERE guessed = 1 AND deleted = 0').map((r) => r.qid)
+  return rows<{ qid: string }>(db, "SELECT qid FROM favorites WHERE guessed = 1 AND deleted = 0 AND subject = 'xingce'").map(
+    (r) => r.qid,
+  )
 }
 
 interface AggRow {
@@ -162,12 +173,12 @@ interface AggRow {
   last_id: string | null
 }
 
-/** 每道题的作答汇总，带上最近一次作答的记录 id */
+/** 每道题的作答汇总，按科目隔离，带上最近一次作答的记录 id */
 const AGGREGATE = `
   WITH ranked AS (
     SELECT id, qid, result, time_ms, timed_out, COALESCE(answered_at, updated_at) AS at,
            ROW_NUMBER() OVER (PARTITION BY qid ORDER BY COALESCE(answered_at, updated_at) DESC, id DESC) AS rank
-    FROM attempts WHERE deleted = 0 AND ephemeral = 0
+    FROM attempts WHERE deleted = 0 AND ephemeral = 0 AND subject = ?
   )
   SELECT qid, COUNT(*) AS attempts, SUM(result = 'correct') AS correct, SUM(result = 'wrong') AS wrongs,
          MAX(CASE WHEN result = 'wrong' THEN at ELSE 0 END) AS wrong_at,
@@ -177,24 +188,25 @@ const AGGREGATE = `
   FROM ranked GROUP BY qid`
 
 /**
- * 所有带标记的题：错题本里的、收藏的、停练的。页面按标记各取所需：
- *   错题本 = inWrongBook；收藏 = starred；已停练 = retired（不属于任何一边的也能找回来）。
+ * 所有带标记的题：错题本里的、收藏的、停练的。按科目隔离（默认行测，防止申论数据混入行测错题本与收藏）。
  * meta 是到题库里查模块和大类用的——没答过的题，作答记录里没有它的模块和大类。
  */
 export function listBook(
   db: DatabaseSync,
   meta: (qids: string[]) => Map<string, { module: string; category: string; qtype?: string }>,
+  subject: 'xingce' | 'shenlun' = 'xingce',
 ): BookQuestion[] {
   const marks = new Map(
     rows<MarkRow>(
       db,
-      'SELECT qid, state, retired, starred, wrong_off, wrong_off_at FROM favorites WHERE deleted = 0',
+      'SELECT qid, state, retired, starred, wrong_off, wrong_off_at FROM favorites WHERE deleted = 0 AND subject = ?',
+      subject,
     ).map((m) => [m.qid, m]),
   )
   const out: BookQuestion[] = []
   const lastIds = new Map<string, string>()
 
-  for (const a of rows<AggRow>(db, AGGREGATE)) {
+  for (const a of rows<AggRow>(db, AGGREGATE, subject)) {
     const m = marks.get(a.qid) ?? null
     const starred = !!m?.starred
     const inWrongBook = inWrongBookOf(m, a.wrong_at)

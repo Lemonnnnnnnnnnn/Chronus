@@ -24,6 +24,10 @@ export const SYNC_TABLES = {
   ai_sessions: 'created_at',
   ai_messages: 'created_at',
   app_settings: 'updated_at',
+  shenlun_ref_answers: 'created_at',
+  shenlun_material_categories: 'created_at',
+  shenlun_materials: 'created_at',
+  shenlun_rubrics: 'created_at',
 } as const
 
 export type SyncTable = keyof typeof SYNC_TABLES
@@ -44,6 +48,10 @@ const SYNC_KEYS: Record<SyncTable, string> = {
   ai_sessions: 'id',
   ai_messages: 'id',
   app_settings: 'key',
+  shenlun_ref_answers: 'id',
+  shenlun_material_categories: 'id',
+  shenlun_materials: 'id',
+  shenlun_rubrics: 'id',
 }
 
 /** 每条记录都带着的三个列：主键、更新时间、是否删除 */

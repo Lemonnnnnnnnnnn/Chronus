@@ -13,6 +13,7 @@ import { registerNotes } from './notes'
 import { registerQuestions } from './questions'
 import { registerSessions } from './sessions'
 import { registerSettings } from './settings'
+import { registerShenlun } from './shenlun'
 import { registerStats } from './stats'
 import { registerSync } from './sync'
 import { registerTags } from './tags'
@@ -46,6 +47,7 @@ export function createApi(deps: ApiDeps): Hono {
   registerTags(api, deps)
   registerUploads(api, deps)
   registerSettings(api, deps)
+  registerShenlun(api, deps)
   registerAi(api, deps)
   registerSync(api, deps)
   return api
