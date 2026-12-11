@@ -1,0 +1,380 @@
+.page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 18px 0 40px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.titleRow {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sub {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.error {
+  padding: 10px 14px;
+  border-left: 2px solid var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+/* 三栏制图纸工作区：分类 | 素材清单 | 编辑区 */
+.grid {
+  display: grid;
+  grid-template-columns: 220px 300px minmax(0, 1fr);
+  min-height: calc(100vh - 200px);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-paper);
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 12px;
+  border-right: 1px solid var(--line-strong);
+  background: var(--paper);
+}
+
+.sideHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.catList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.catRow {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.catBtn {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: left;
+}
+
+.catBtn:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.catBtnOn,
+.catBtnOn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.catName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catCount {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.catOps {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.miniBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+}
+
+.miniBtn:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.catAddForm {
+  display: flex;
+  gap: 4px;
+}
+
+.input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--accent);
+}
+
+.tagSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.tagChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tagChip {
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.tagChip:hover {
+  background: var(--tint);
+}
+
+.tagChipOn {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 中栏：素材列表 */
+.listCol {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.searchBar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.searchBox {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.searchBox:focus-within {
+  border-color: var(--accent);
+}
+
+.searchBox input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.items {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.itemBtn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+}
+
+.itemBtn:hover {
+  background: var(--tint);
+}
+
+.itemBtnOn,
+.itemBtnOn:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.itemTitle {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.itemMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.itemPreview {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 右栏：编辑器 */
+.editorCol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 28px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.editorTop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.titleInput {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  outline: none;
+}
+
+.titleInput:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.metaInputs {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fieldLabel {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.noteWrap {
+  min-height: 320px;
+}
+
+.editorBox {
+  min-height: 320px;
+}
+
+.emptyCol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 16px;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+.savedBadge {
+  color: var(--ok);
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar,
+  .listCol {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-strong);
+  }
+
+  .metaInputs {
+    grid-template-columns: 1fr;
+  }
+}

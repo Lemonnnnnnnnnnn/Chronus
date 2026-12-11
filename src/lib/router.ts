@@ -50,6 +50,10 @@ export type Route =
   | { name: 'settings' }
   /** 标签管理：给题打的自由标签统一改名、删除 */
   | { name: 'tags' }
+  /** 申论模块二级页：练习（套卷/专项）、自定义素材、记录与统计、评分准则 */
+  | { name: 'shenlun'; sub: 'practice' | 'materials' | 'history' | 'rubrics' }
+  /** 申论答题与复盘工作台：#/shenlun/work/<qid>?attempt=<id> */
+  | { name: 'shenlun-work'; qid: string; attemptId?: string }
   | { name: 'not-found' }
 
 /** 列表页的两层：/list 加 modules / categories 查询串表示进入了某块的列表 */
@@ -78,6 +82,19 @@ export function parseRoute(path: string): Route {
   if (head === 'groups' && (seg.length === 1 || seg.length === 2)) return { name: 'groups', picked: second }
   if (head === 'settings' && seg.length === 1) return { name: 'settings' }
   if (head === 'tags' && seg.length === 1) return { name: 'tags' }
+  if (head === 'shenlun') {
+    if (seg.length === 1) return { name: 'shenlun', sub: 'practice' }
+    if (second === 'materials' && seg.length === 2) return { name: 'shenlun', sub: 'materials' }
+    if (second === 'history' && seg.length === 2) return { name: 'shenlun', sub: 'history' }
+    if (second === 'rubrics' && seg.length === 2) return { name: 'shenlun', sub: 'rubrics' }
+    if (second === 'work' && third) {
+      return {
+        name: 'shenlun-work',
+        qid: decodeURIComponent(third),
+        attemptId: qs.get('attempt') ?? undefined,
+      }
+    }
+  }
   return { name: 'not-found' }
 }
 

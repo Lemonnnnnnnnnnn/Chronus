@@ -1,0 +1,678 @@
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  height: 56px;
+  margin: 0 -16px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.backBtn {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 5px;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.backBtn:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.paperMeta {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.paperName {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qNav {
+  display: flex;
+  flex-shrink: 0;
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+}
+
+.qNavItem {
+  position: relative;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.qNavItem:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.qNavActive,
+.qNavActive:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.doneDot {
+  width: 5px;
+  height: 5px;
+  background: var(--ok);
+}
+
+.tools {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: center;
+}
+
+.timerBox {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.timerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+}
+
+.timerBtn:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.drawerBtnActive {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.errorBar {
+  margin: 0 -16px;
+  padding: 9px 24px;
+  border-bottom: 1px solid var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+.center {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  color: var(--ink-2);
+}
+
+/* ---------- 双栏制图纸工作台 ---------- */
+.shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding: 14px 4px 16px;
+}
+
+.panels {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: calc(100vh - 88px);
+  max-height: calc(100vh - 88px);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-paper);
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.handle {
+  width: 5px;
+  background: var(--line);
+  cursor: col-resize;
+  transition: background-color 0.12s ease;
+}
+
+.handle:hover,
+.handle[data-resize-handle-active] {
+  background: var(--accent);
+}
+
+/* ---------- 左卡：给定材料 ---------- */
+.matHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--paper);
+}
+
+.matHeaderTop {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.matHint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.matTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.matTab {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.matTab:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.matTabRef {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.matTabActive,
+.matTabActive:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.matScroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 24px 40px;
+}
+
+.materialCard {
+  margin-bottom: 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.materialCardRef {
+  border-color: var(--accent);
+  border-left-width: 3px;
+}
+
+.materialCardHead {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.materialTitle {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.refBadge {
+  padding: 1px 7px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.matRich {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.85;
+}
+
+.matRich p {
+  margin-bottom: 10px;
+  text-indent: 2em;
+}
+
+.matRich p:last-child {
+  margin-bottom: 0;
+}
+
+.matRich img {
+  display: block;
+  max-width: 100%;
+  margin: 12px auto;
+  border: 1px solid var(--line);
+  cursor: zoom-in;
+}
+
+/* ---------- 右卡：审题 + 作答 + 复盘 ---------- */
+.workScroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.stemCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+}
+
+.stemMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.badge {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.badgeAccent {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.markTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.starBtn {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.starBtn:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.starBtnOn {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.stemText {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.75;
+}
+
+.reqBox {
+  padding: 10px 12px;
+  border-left: 2px solid var(--blue);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+/* 作答卡片 */
+.editorCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.editorHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.versionTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.versionTab {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.versionTab:hover {
+  background: var(--tint);
+}
+
+.versionTabOn {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.textarea {
+  width: 100%;
+  min-height: 240px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.85;
+  resize: vertical;
+  outline: none;
+}
+
+.textarea:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.textareaOver {
+  border-color: var(--bad);
+}
+
+.submittedText {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+}
+
+.statusRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
+.wordStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.wordOver {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.wordOk {
+  color: var(--ok);
+}
+
+.draftHint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.editorActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 参考答案与补充答案区 */
+.refCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.refHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.refRich {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.refRich p {
+  margin-bottom: 8px;
+}
+
+.refRich img {
+  display: block;
+  max-width: 100%;
+  margin: 12px auto;
+  border: 1px solid var(--line);
+  cursor: zoom-in;
+}
+
+.analysisBox {
+  padding: 12px 14px;
+  border-top: 1px dashed var(--line-strong);
+  background: var(--paper);
+}
+
+.userRefList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.userRefItem {
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+}
+
+.userRefHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.userRefSource {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.userRefBody {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+.refForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  background: var(--paper);
+}
+
+.input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--accent);
+}
+
+.smallTextarea {
+  width: 100%;
+  min-height: 110px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.65;
+  resize: vertical;
+  outline: none;
+}
+
+.smallTextarea:focus {
+  border-color: var(--accent);
+}
+
+/* 窄屏堆叠布局 */
+.stackWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 14px 0 40px;
+}
+
+.stackCard {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-paper);
+}
+
+@media (max-width: 900px) {
+  .bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 14px;
+  }
+
+  .qNav {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+  }
+}

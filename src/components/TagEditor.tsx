@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { Plus, X } from 'lucide-react'
-import type { TagInfo } from '../../shared/types'
+import type { Subject, TagInfo } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import styles from './TagEditor.module.css'
@@ -15,12 +15,15 @@ import styles from './TagEditor.module.css'
 export default function TagEditor({
   qid,
   module: questionModule = '',
+  subject = 'xingce',
   onError = () => {},
   focusRef,
 }: {
   qid: string | undefined
   /** 这道题的大类（题库一级模块）：补全按它隔离 */
   module?: string
+  /** 科目：行测与申论的标签池互不串联 */
+  subject?: Subject
   onError?: (message: string) => void
   /** 页面快捷键通过它聚焦标签输入框 */
   focusRef?: MutableRefObject<(() => void) | null>
@@ -59,12 +62,15 @@ export default function TagEditor({
   // 下一题打开就得能搜到，缓存一份用到底会选不到
   useEffect(() => {
     if (!editing) return
-    const qs = questionModule ? `?module=${encodeURIComponent(questionModule)}` : ''
+    const params = new URLSearchParams()
+    if (subject !== 'xingce') params.set('subject', subject)
+    if (questionModule) params.set('module', questionModule)
+    const qs = params.toString() ? `?${params.toString()}` : ''
     api.get<{ tags: TagInfo[] }>(`/api/tags${qs}`).then(
       (r) => setAll(r.tags),
       () => {},
     )
-  }, [editing, questionModule])
+  }, [editing, questionModule, subject])
 
   // 快捷键入口：进编辑态并聚焦。没加载完时也能开（保存会排在队列里）
   useEffect(() => {
