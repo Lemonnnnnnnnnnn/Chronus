@@ -57,6 +57,25 @@ function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
+  // 缩放快捷键：默认菜单把「放大」注册成 CommandOrControl+Plus，而 '+' 是该键的
+  // shifted 字符，Electron 解析 accelerator 时会强制带上 Shift；加上 Chromium 按修饰键
+  // 精确匹配（Shift 多一点都不行），导致浏览器里能用的 Ctrl+= / Ctrl+小键盘+ 都无法
+  // 触发放大，只有 Ctrl+- （不带 shifted 字符）正常。这里在事件分发前按物理键位
+  // （KeyboardEvent.code）接管，Ctrl/Command 任意修饰组合、主键盘/小键盘都能用。
+  // preventDefault 后事件不会再进默认菜单的加速键处理，避免双倍步进；步进 0.5 与
+  // 默认菜单 role zoomIn/zoomOut 一致。Alt 排除是为了避免西欧键盘 AltGr（=Ctrl+Alt）误触。
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.alt || !(input.control || input.meta)) return
+    const step = { Equal: 0.5, NumpadAdd: 0.5, Minus: -0.5, NumpadSubtract: -0.5 }[input.code]
+    if (step !== undefined) {
+      win.webContents.zoomLevel += step
+      event.preventDefault()
+    } else if (input.code === 'Digit0' || input.code === 'Numpad0') {
+      win.webContents.zoomLevel = 0
+      event.preventDefault()
+    }
+  })
+
   if (devUrl) void win.loadURL(devUrl)
   else void win.loadURL(`${baseUrl}/`)
 
