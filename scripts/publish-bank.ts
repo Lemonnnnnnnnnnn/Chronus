@@ -100,30 +100,41 @@ async function main(): Promise<void> {
   const imgDir = path.join(dir, 'img')
   const packFile = path.join(dir, `${subject}.imgpack`)
   if (!existsSync(dbFile)) fail(`找不到题库文件 ${dbFile}`)
-  if (!existsSync(imgDir)) fail(`找不到图片目录 ${imgDir}`)
 
   const meta = readBankMeta(dbFile)
-  const names = readdirSync(imgDir)
-  console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题，图片 ${names.length} 个`)
 
   // ---------- 1. 图片包 ----------
-  process.stdout.write('正在打包图片…')
-  const pack = writePack(imgDir, names, packFile)
-  console.log(` ${mb(pack.bytes)}，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒`)
+  let pack: { count: number; bytes: number; sha256: string }
+  if (existsSync(imgDir)) {
+    const names = readdirSync(imgDir)
+    console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题，图片 ${names.length} 个`)
+    process.stdout.write('正在打包图片…')
+    pack = writePack(imgDir, names, packFile)
+    console.log(` ${mb(pack.bytes)}，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒`)
 
-  // 抽查：从包里读一批，和目录里的文件逐字节比对
-  const reader = openPack(packFile)
-  try {
-    for (let i = 0; i < names.length; i += Math.max(1, Math.floor(names.length / 300))) {
-      const name = names[i]!
-      const fromPack = reader.read(name)
-      if (!fromPack || !fromPack.equals(readFileSync(path.join(imgDir, name)))) fail(`抽查失败：图片包里的 ${name} 和原文件不一样`)
+    // 抽查：从包里读一批，和目录里的文件逐字节比对
+    const reader = openPack(packFile)
+    try {
+      for (let i = 0; i < names.length; i += Math.max(1, Math.floor(names.length / 300))) {
+        const name = names[i]!
+        const fromPack = reader.read(name)
+        if (!fromPack || !fromPack.equals(readFileSync(path.join(imgDir, name)))) fail(`抽查失败：图片包里的 ${name} 和原文件不一样`)
+      }
+      if (reader.size !== names.length) fail(`图片包里有 ${reader.size} 个文件，目录里有 ${names.length} 个`)
+    } finally {
+      reader.close()
     }
-    if (reader.size !== names.length) fail(`图片包里有 ${reader.size} 个文件，目录里有 ${names.length} 个`)
-  } finally {
+    console.log('抽查通过。')
+  } else if (existsSync(packFile)) {
+    // 就地修补题库后图片未变（补丁只动材料文本）：没有 img/ 目录，直接复用现成图片包
+    const reader = openPack(packFile)
+    const count = reader.size
     reader.close()
+    pack = { count, bytes: statSync(packFile).size, sha256: sha256(readFileSync(packFile)) }
+    console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题；没有 img/ 目录，复用现成图片包（${count} 张，${mb(pack.bytes)}）`)
+  } else {
+    fail(`找不到图片目录 ${imgDir}，也没有现成的图片包 ${packFile}`)
   }
-  console.log('抽查通过。')
 
   if (args.packOnly) return
 
