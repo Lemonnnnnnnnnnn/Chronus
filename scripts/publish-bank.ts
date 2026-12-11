@@ -103,24 +103,24 @@ async function main(): Promise<void> {
 
   const meta = readBankMeta(dbFile)
 
-  // ---------- 1. 图片包 ----------
-  let pack: { count: number; bytes: number; sha256: string }
-  if (existsSync(imgDir)) {
-    const names = readdirSync(imgDir)
-    console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题，图片 ${names.length} 个`)
+  // ---------- 1. 图片包（没有图片目录的科目可以不带图片包） ----------
+  let pack: { count: number; bytes: number; sha256: string } | null = null
+  const imgNames = existsSync(imgDir) ? readdirSync(imgDir) : []
+  if (imgNames.length > 0) {
+    console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题，图片 ${imgNames.length} 个`)
     process.stdout.write('正在打包图片…')
-    pack = writePack(imgDir, names, packFile)
+    pack = writePack(imgDir, imgNames, packFile)
     console.log(` ${mb(pack.bytes)}，用时 ${((Date.now() - started) / 1000).toFixed(1)} 秒`)
 
     // 抽查：从包里读一批，和目录里的文件逐字节比对
     const reader = openPack(packFile)
     try {
-      for (let i = 0; i < names.length; i += Math.max(1, Math.floor(names.length / 300))) {
-        const name = names[i]!
+      for (let i = 0; i < imgNames.length; i += Math.max(1, Math.floor(imgNames.length / 300))) {
+        const name = imgNames[i]!
         const fromPack = reader.read(name)
         if (!fromPack || !fromPack.equals(readFileSync(path.join(imgDir, name)))) fail(`抽查失败：图片包里的 ${name} 和原文件不一样`)
       }
-      if (reader.size !== names.length) fail(`图片包里有 ${reader.size} 个文件，目录里有 ${names.length} 个`)
+      if (reader.size !== imgNames.length) fail(`图片包里有 ${reader.size} 个文件，目录里有 ${imgNames.length} 个`)
     } finally {
       reader.close()
     }
@@ -132,8 +132,10 @@ async function main(): Promise<void> {
     reader.close()
     pack = { count, bytes: statSync(packFile).size, sha256: sha256(readFileSync(packFile)) }
     console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题；没有 img/ 目录，复用现成图片包（${count} 张，${mb(pack.bytes)}）`)
-  } else {
+  } else if (subject === 'xingce') {
     fail(`找不到图片目录 ${imgDir}，也没有现成的图片包 ${packFile}`)
+  } else {
+    console.log(`题库 ${meta.version}，可作答 ${meta.questions} 题；无图片附件`)
   }
 
   if (args.packOnly) return
@@ -184,7 +186,9 @@ async function main(): Promise<void> {
     releaseTag: tag,
     files: {
       db: { asset: `${subject}.db`, bytes: dbBytes.length, sha256: sha256(dbBytes) },
-      images: { asset: `${subject}.imgpack`, bytes: statSync(packFile).size, sha256: pack.sha256, count: pack.count },
+      ...(pack
+        ? { images: { asset: `${subject}.imgpack`, bytes: statSync(packFile).size, sha256: pack.sha256, count: pack.count } }
+        : {}),
     },
   }
   if (exists(`releases/tags/${tag}`)) {
@@ -193,19 +197,19 @@ async function main(): Promise<void> {
     gh(['release', 'delete', tag, '--yes', '--repo', args.repo])
   }
 
-  console.log(`正在上传 ${mb(dbBytes.length)} + ${mb(pkg.files.images!.bytes)}…（要看网速，可能要几分钟）`)
+  const assets = pack ? [dbFile, packFile] : [dbFile]
+  console.log(`正在上传 ${mb(dbBytes.length)}${pkg.files.images ? ` + ${mb(pkg.files.images.bytes)}` : ''}…（要看网速，可能要几分钟）`)
   gh([
     'release',
     'create',
     tag,
-    dbFile,
-    packFile,
+    ...assets,
     '--repo',
     args.repo,
     '--title',
     `${subject === 'xingce' ? '行测' : '申论'}题库 ${meta.version}`,
     '--notes',
-    `题库文件和图片包，供 Chronus 下载。${meta.questions} 题，图片 ${pack.count} 个。`,
+    `题库文件${pack ? '和图片包' : ''}，供 Chronus 下载。${meta.questions} 题${pack ? `，图片 ${pack.count} 个` : ''}。`,
   ])
   console.log(`Release ${tag} 建好了`)
 
@@ -228,7 +232,7 @@ async function main(): Promise<void> {
   console.log(`  版本   ${pkg.version}`)
   console.log(`  Release ${tag}`)
   console.log(`  题库   ${mb(pkg.files.db.bytes)}  ${pkg.files.db.sha256}`)
-  console.log(`  图片包 ${mb(pkg.files.images!.bytes)}  ${pkg.files.images!.sha256}`)
+  if (pkg.files.images) console.log(`  图片包 ${mb(pkg.files.images.bytes)}  ${pkg.files.images.sha256}`)
 }
 
 main().catch((err: unknown) => {

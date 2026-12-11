@@ -21,6 +21,7 @@
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --dir",
     "bank:import": "tsx scripts/import-xingce.ts",
+    "bank:import:shenlun": "tsx scripts/import-shenlun.ts",
     "bank:publish": "tsx scripts/publish-bank.ts",
     "bank:patch-callouts": "tsx scripts/patch-bank-callouts.ts",
     "fake:github": "tsx scripts/fake-github.ts",
