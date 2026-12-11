@@ -681,14 +681,14 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
       else setConfirmExit(false)
       return
     }
-    // S：收进 / 移出习题本。作答中、回看时都能用
-    if (e.key === 's' || e.key === 'S') {
+    // S：收进 / 移出习题本。只在标记可见时可用（出对错之后）；作答中看不见它们，也就不给按
+    if ((e.key === 's' || e.key === 'S') && marksVisible) {
       e.preventDefault()
       bookRef.current.toggle()
       return
     }
-    // T：给这道题打标签，把题目卡上的标签输入框拨出来（TagEditor 自己管输入、回车、Esc）
-    if (e.key === 't' || e.key === 'T') {
+    // T：给这道题打标签，把 header 里的标签输入框拨出来（TagEditor 自己管输入、回车、Esc）
+    if ((e.key === 't' || e.key === 'T') && marksVisible) {
       e.preventDefault()
       tagFocusRef.current?.()
       return
@@ -845,6 +845,9 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   // 回看态：会话已结束，或者从列表页进来浏览某次作答（会话没结束也算）
   const revealed = (closed || libNav) && phase === 'revealed' && !!reveal
   const reviewing = seq !== undefined
+  // 标记 / 标签只在出了对错之后亮出来：作答中看见「收藏/蒙对」或标签名（如「图推-一笔画」）等于提示。
+  // 回到已答的题改答案（phase 仍是 answering）也一样藏；交卷出对错后才展示
+  const marksVisible = phase === 'submitted' || phase === 'revealed'
   const panelLayoutId = split && revealed ? 'material-question-analysis' : split ? 'material-question' : 'question-analysis'
   const defaultPanelLayout: Layout = split && revealed
     ? { material: 25, question: 43, analysis: 32 }
@@ -909,8 +912,8 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           <span>
             {typeTag}
             {[question.region, question.year].filter(Boolean).join(' · ')}
-            {/* 自定义标签：纯筛选项，错题本 / 收藏 / 作答记录按它筛。答题中、回看时都能改 */}
-            <TagEditor qid={qid} onError={setError} focusRef={tagFocusRef} />
+            {/* 自定义标签：纯筛选项。作答中不亮出来——看见标签名等于提示（见 marksVisible） */}
+            {marksVisible && <TagEditor qid={qid} onError={setError} focusRef={tagFocusRef} />}
           </span>
           <span className={styles.metaRight}>
             {/* 临时重练：和收藏、停练并排的安静开关，只有回看态有；重练里不嵌套 */}
@@ -925,13 +928,15 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
                 <span>重练</span>
               </button>
             )}
-            <BookMarkButtons
-              mark={book.mark}
-              onToggle={book.toggle}
-              onRetire={book.retire}
-              onGuess={book.guess}
-              guessable={attempt?.result === 'correct'}
-            />
+            {marksVisible && (
+              <BookMarkButtons
+                mark={book.mark}
+                onToggle={book.toggle}
+                onRetire={book.retire}
+                onGuess={book.guess}
+                guessable={attempt?.result === 'correct'}
+              />
+            )}
             <span className={`${styles.no} num`}>NO. {String(index + 1).padStart(3, '0')}</span>
           </span>
         </div>
