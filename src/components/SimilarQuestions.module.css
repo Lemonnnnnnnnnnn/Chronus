@@ -1,0 +1,103 @@
+/* 题目栏的「同类题」：标签相同的其他题。安静的一列，行间发丝线，悬停才给朱砂色（可点击态） */
+.root {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.hint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 行是「做题（占满）+ 解析（可选）」两个入口并排，发丝线画在行上 */
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.list li:last-child {
+  border-bottom: 0;
+}
+
+.item {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover {
+  color: var(--accent);
+}
+
+/* 「解析」入口：只有答过的题有。安静的小字，悬停才亮朱砂 */
+.review {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  background: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.review:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mark {
+  flex: none;
+  min-width: 3em;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* 本机作答结果：对错色，和错题本、作答记录同一套 */
+.ok {
+  color: var(--ok);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+/* 题干摘要最多两行，出处靠右兜底 */
+.stem {
+  flex: 1;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.meta {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}

@@ -346,6 +346,25 @@ export interface AttemptOutcome extends QuestionResult {
   session: Session
 }
 
+/** 题目栏的「同类题」：挂着相同自定义标签的其他题（server/routes/questions.ts） */
+export interface SimilarQuestion {
+  qid: string
+  module: string
+  category: string
+  year: number | null
+  region: string | null
+  qtype: QType
+  /** 题干纯文本（去 HTML、图片换成 [图N]，截断），列表一行展示用 */
+  stem: string
+  hasImage: boolean
+  /** 这台设备上最近一次作答的结果；没做过是 null */
+  lastResult: AttemptResult | null
+  /** 最近一次正式作答的回看定位（会话 + 第几题，从 1 数）：有才能跳过去看解析；没做过是 null */
+  review: { sessionId: string; seq: number } | null
+  /** 和当前题共有的标签，按打标时间先后 */
+  sharedTags: string[]
+}
+
 export interface CreateSessionBody {
   subject: Subject
   mode: SessionMode

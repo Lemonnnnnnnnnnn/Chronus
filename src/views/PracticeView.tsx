@@ -10,6 +10,7 @@ import type {
   QuestionResult,
   Session,
   SessionDetail,
+  SimilarQuestion,
 } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import OptionList, { type AnswerPhase } from '../components/OptionList'
@@ -20,6 +21,7 @@ import Notes from '../components/Notes'
 import AiExplain from '../components/AiExplain'
 import BookMarkButtons, { useBookMark } from '../components/BookMark'
 import TagEditor from '../components/TagEditor'
+import SimilarQuestions from '../components/SimilarQuestions'
 import ThemeButton from '../components/ThemeButton'
 import { type AnnotationDraft } from '../components/RichText'
 import { useAnnotations } from '../lib/annotations'
@@ -627,22 +629,30 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
     return /^\/practice\/[^/]+\/\d+$/.test(back) ? '返回原题' : '返回小结'
   }
 
+  /** 跳去别处（临时重练、同类题看解析）后回来的地址：已在跳转链里就沿用原 back；否则列表回看回列表、题目回看回本题 */
+  const navBack = (): string =>
+    drillBack ??
+    (libNav && libFrom
+      ? `/${libFrom}/list?${libParams.toString()}`
+      : seq !== undefined
+        ? `/practice/${id}/${seq}`
+        : `/practice/${id}`)
+
   /** 临时重练：单题重新计时，不进作答记录。答完给简单结果页，返回/退出都回发起处 */
   const startDrill = async (qid: string, seconds: number | null) => {
     setError(null)
     try {
       const d = await api.post<SessionDetail>('/api/sessions/drill', { qid, seconds })
-      // back 恒为完整地址：重练里再练一次沿用原 back；否则列表回看回列表、题目回看回那道题、小结回小结
-      const back = drillBack ??
-        (libNav && libFrom
-          ? `/${libFrom}/list?${libParams.toString()}`
-          : seq !== undefined
-            ? `/practice/${id}/${seq}`
-            : `/practice/${id}`)
-      navigate(`/practice/${d.session.id}?back=${encodeURIComponent(back)}`)
+      navigate(`/practice/${d.session.id}?back=${encodeURIComponent(navBack())}`)
     } catch (err) {
       setError(describeError(err))
     }
+  }
+
+  /** 同类题跳解析：去那次作答的回看，地址带 ?back=，看完原路返回 */
+  const openSimilarReview = (item: SimilarQuestion): void => {
+    if (!item.review) return
+    navigate(`/practice/${item.review.sessionId}/${item.review.seq}?back=${encodeURIComponent(navBack())}`)
   }
 
   // 「确认结束」三秒后自动取消
@@ -971,6 +981,17 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           />
         </div>
         {multi && phase === 'answering' && <p className={styles.hint}>不定项选择：可以选多个，选好后按回车提交</p>}
+
+        {/* 同类题：挂着相同标签的其他题。只在回看态亮出来——作答中看见共享标签的名字等于提示（同 marksVisible 的理由）；
+            点击开一道临时重练（?back= 指回本题，做完能回来） */}
+        {revealed && detail && (
+          <SimilarQuestions
+            key={`similar-${question.qid}`}
+            qid={question.qid}
+            onDrill={(similarQid) => void startDrill(similarQid, drillSeconds(detail.session.limit))}
+            onReview={openSimilarReview}
+          />
+        )}
 
         {phase === 'ended' && (
           <div className={styles.result}>
