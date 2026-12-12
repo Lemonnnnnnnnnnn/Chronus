@@ -343,7 +343,9 @@ export default function HomeView() {
                 {moduleInfo.length ? (
                   <Cells
                     grid
-                    min={124}
+                    // 和模块行共用同一个最小宽度：auto-fit 列数只由它和容器宽度决定，
+                    // 两行列数一致，卡片才逐列对齐、宽度一致
+                    min={170}
                     label="大类"
                     value={config.categories}
                     onChange={(next) => update({ categories: next })}
@@ -355,11 +357,11 @@ export default function HomeView() {
               </Row>
             )}
 
-            <div className={styles.pair}>
             <Row label="题量">
               <Cells
-                center
-                min={72}
+                grid
+                // 和其它行同一个最小宽度，所有卡片等宽、列对齐
+                min={170}
                 label="题量"
                 value={[String(config.count)]}
                 onChange={([n]) => update({ count: Number(n) })}
@@ -367,9 +369,10 @@ export default function HomeView() {
               />
             </Row>
 
-            <Row label="限时" horz>
+            <Row label="限时">
               <Cells
-                min={96}
+                grid
+                min={170}
                 label="限时方式"
                 value={[config.limitKind]}
                 onChange={([kind]) => update({ limitKind: kind ?? 'none' })}
@@ -387,7 +390,6 @@ export default function HomeView() {
                 />
               )}
             </Row>
-            </div>
 
             {bank && (
               <Row label="筛选">
@@ -410,7 +412,9 @@ export default function HomeView() {
                       <Cells
                         multi
                         grid
-                        min={84}
+                        // 题型/年份/地区和模块、大类用同一个最小宽度（170）：
+                        // 容器同宽 + 同 min，所有筛选卡片等宽、列也对齐
+                        min={170}
                         label="题型"
                         value={shown(config.qtypes)}
                         onChange={(next) => update({ qtypes: facet(config.qtypes)(next) as QType[] })}
@@ -427,7 +431,7 @@ export default function HomeView() {
                       <Cells
                         multi
                         grid
-                        min={124}
+                        min={170}
                         label="年份"
                         value={shown(config.years.map(String))}
                         onChange={(next) => update({ years: facet(config.years.map(String))(next).map(Number) })}
@@ -446,7 +450,7 @@ export default function HomeView() {
                       <Cells
                         multi
                         grid
-                        min={124}
+                        min={170}
                         label="地区"
                         value={shown(config.regions)}
                         onChange={(next) => update({ regions: facet(config.regions)(next) })}
@@ -503,9 +507,9 @@ export default function HomeView() {
   )
 }
 
-function Row({ label, horz, children }: { label: string; horz?: boolean; children: ReactNode }) {
+function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className={horz ? styles.row + ' ' + styles.rowHorz : styles.row}>
+    <div className={styles.row}>
       <span className={styles.rowLabel}>{label}</span>
       <div className={styles.rowBody}>{children}</div>
     </div>
@@ -538,7 +542,12 @@ function DurationCells({
   }
 
   return (
-    <div className={`cells ${styles.durations}`} role="radiogroup" aria-label="限时时长">
+    <div
+      className={`cells cellsGrid ${styles.durations}`}
+      role="radiogroup"
+      aria-label="限时时长"
+      style={{ ['--cell-min' as string]: '170px' }}
+    >
       {presets.map((s) => (
         <button
           key={s}

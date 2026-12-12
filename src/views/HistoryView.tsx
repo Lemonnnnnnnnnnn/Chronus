@@ -1,10 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, Trash2, X } from 'lucide-react'
-import type { AttemptFacets, AttemptPage, BankInfo, SessionGroup, SessionPage, TagInfo } from '../../shared/types'
+import type {
+  AttemptBucket,
+  AttemptCompare,
+  AttemptCompareMode,
+  AttemptFacets,
+  AttemptPage,
+  BankInfo,
+  SessionGroup,
+  SessionPage,
+  TagInfo,
+} from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import QuestionRow from '../components/QuestionRow'
-import QuestionGroups from '../components/QuestionGroups'
+import QuestionGroups, { CategorySections } from '../components/QuestionGroups'
 import SideFilters, { QTYPES, RESULTS, type QuestionFilter } from '../components/SideFilters'
 import GroupRow from '../components/GroupRow'
 import { api } from '../lib/api'
@@ -13,7 +23,7 @@ import { filterFromQuery, filterToQuery } from '../lib/filters'
 import { DURATIONS } from '../../shared/duration'
 import { formatCount, formatDuration, formatPercent } from '../lib/format'
 import { setNavNeighbors } from '../lib/listNav'
-import { groupByModule } from '../lib/group'
+import { groupByCategory } from '../lib/group'
 import { parseLibraryRoute, useHashPath } from '../lib/router'
 import { useStems } from '../lib/stems'
 import listStyles from '../components/QuestionList.module.css'
@@ -51,6 +61,118 @@ function Card({ onOpen, className, children }: { onOpen: () => void; className?:
   return (
     <div role="button" tabIndex={0} className={className} onClick={onOpen} onKeyDown={onKey}>
       {children}
+    </div>
+  )
+}
+
+const pctOf = (b: AttemptBucket): string => (b.answered ? formatPercent(b.correct, b.answered) : '—')
+
+const DAY = 86400000
+
+/** 本地时区的 yyyy-mm-dd（date 输入框的值） */
+const isoOf = (ts: number): string => {
+  const d = new Date(ts)
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
+const isoDaysAgo = (days: number): string => {
+  const d = new Date()
+  d.setDate(d.getDate() - days)
+  return isoOf(d.getTime())
+}
+
+/** date 输入值 → 当天零点；空串或非法返回 null */
+const epochOf = (iso: string): number | null => {
+  if (!iso) return null
+  const t = new Date(`${iso}T00:00`).getTime()
+  return Number.isNaN(t) ? null : t
+}
+
+/** 止日含当天 → 排他上界推到次日零点 */
+const dayEndExclusive = (iso: string): number | null => {
+  const t = epochOf(iso)
+  return t == null ? null : t + DAY
+}
+
+/** 对比卡的两段日期草稿（旧段 a、新段 b；'' = 不限） */
+interface RangeDraft {
+  aStart: string
+  aEnd: string
+  bStart: string
+  bEnd: string
+}
+
+/** 时间便签：点一下把两段日期填成预设口径（以今天为基准现算） */
+const timeChips = (): { label: string; draft: RangeDraft }[] => {
+  const t0 = new Date()
+  t0.setHours(0, 0, 0, 0)
+  const today = t0.getTime()
+  const week0 = today - ((t0.getDay() + 6) % 7) * DAY
+  const month0 = new Date(t0)
+  month0.setDate(1)
+  const prevMonth = new Date(month0)
+  prevMonth.setMonth(prevMonth.getMonth() - 1)
+  return [
+    {
+      label: '本周 vs 上周',
+      draft: { bStart: isoOf(week0), bEnd: '', aStart: isoOf(week0 - 7 * DAY), aEnd: isoOf(week0) },
+    },
+    {
+      label: '本月 vs 上月',
+      draft: { bStart: isoOf(month0.getTime()), bEnd: '', aStart: isoOf(prevMonth.getTime()), aEnd: isoOf(month0.getTime()) },
+    },
+    {
+      label: '近 7 天',
+      draft: { bStart: isoOf(today - 6 * DAY), bEnd: '', aStart: isoOf(today - 13 * DAY), aEnd: isoOf(today - 6 * DAY) },
+    },
+    {
+      label: '近 30 天',
+      draft: { bStart: isoOf(today - 29 * DAY), bEnd: '', aStart: isoOf(today - 59 * DAY), aEnd: isoOf(today - 29 * DAY) },
+    },
+  ]
+}
+
+/** 右口径相对左口径的差值说明：多/少、高/低（整数百分点）、快/慢（两边都有有效用时才比） */
+function deltaTexts(a: AttemptBucket, b: AttemptBucket) {
+  const n = b.answered - a.answered
+  const pa = a.answered ? (a.correct / a.answered) * 100 : null
+  const pb = b.answered ? (b.correct / b.answered) * 100 : null
+  const pp = pa != null && pb != null ? Math.round(pb - pa) : null
+  const ms = a.avgMs != null && b.avgMs != null ? b.avgMs - a.avgMs : null
+  return {
+    answered: n === 0 ? null : n > 0 ? `多 ${formatCount(n)}` : `少 ${formatCount(-n)}`,
+    pct: pp == null || pp === 0 ? null : pp > 0 ? `高 ${pp} 点` : `低 ${-pp} 点`,
+    ms: ms == null || Math.abs(ms) < 1000 ? null : ms < 0 ? `快 ${formatDuration(-ms)}` : `慢 ${formatDuration(ms)}`,
+  }
+}
+
+/** 对比小表：首列指标名，两个口径各一列；右值带差值说明，不用红绿——好坏让数字自己说 */
+function CompareTable({
+  cols,
+  rows,
+}: {
+  cols: [string, string]
+  rows: { label: string; values: string[]; deltas?: (string | null)[] }[]
+}) {
+  return (
+    <div className={listStyles.compareTable}>
+      <div className={listStyles.compareRow}>
+        <span className={listStyles.compareLabel} />
+        <span className={listStyles.compareLabel}>{cols[0]}</span>
+        <span className={listStyles.compareLabel}>{cols[1]}</span>
+      </div>
+      {rows.map((r) => (
+        <div key={r.label} className={listStyles.compareRow}>
+          <span className={listStyles.compareLabel}>{r.label}</span>
+          <span className={`${listStyles.compareVal} num`}>{r.values[0]}</span>
+          <span className={`${listStyles.compareVal} num`}>
+            {r.values[1]}
+            {r.deltas?.[1] && <span className={listStyles.compareDelta}> {r.deltas[1]}</span>}
+          </span>
+        </div>
+      ))}
     </div>
   )
 }
@@ -102,7 +224,7 @@ export default function HistoryView() {
   const [path, navigate] = useHashPath()
   // 两层地址：#/history 是统计卡片层，#/history/list 是下钻后的明细列表。模块、大类也从查询串里拿（见下）
   const { list } = parseLibraryRoute(path, 'history')
-  // 筛选只有一个来源：地址栏。模块、大类（下钻维度，列表层才有）和其余范围维度在同一段查询串里，
+  // 筛选只有一个来源：地址栏。模块、大类和其余范围维度在同一段查询串里，
   // 不再有内存镜像（原 useFilter('history') + 路由同步 effect），URL 变了筛选就变，浏览器前进后退自然还原
   const [, query = ''] = path.split('?')
   const filter = useMemo(() => filterFromQuery(new URLSearchParams(query)), [query])
@@ -121,6 +243,13 @@ export default function HistoryView() {
   const [confirming, setConfirming] = useState(false)
   // 页面下方「最近题组」预览的几条，完整列表在 #/groups
   const [recentGroups, setRecentGroups] = useState<SessionGroup[] | null>(null)
+  // 统计层右侧的纵向对比（周环比、会话前后半）：跟着范围筛选走，只在统计层拉
+  const [compare, setCompare] = useState<AttemptCompare | null>(null)
+  const compareSeq = useRef(0)
+  // 对比维度：按时间（两段日期，默认近 30 天 vs 之前）或按体量（最近 N 题）。视图偏好，不进地址栏
+  const [compareTab, setCompareTab] = useState<'time' | 'volume'>('time')
+  const [range, setRange] = useState<RangeDraft>(() => timeChips()[3].draft)
+  const [volCount, setVolCount] = useState(100)
   // 只认最后一次发出的请求的结果
   const seq = useRef(0)
   // 删除后强制重新拉取（缓存里还有旧数据）
@@ -153,6 +282,46 @@ export default function HistoryView() {
       () => {},
     )
   }, [])
+  // 对比卡和统计卡同口径、同筛选；删除后靠 tick 强制重拉。列表层不拉（那边没有这张卡）
+  const scopeKey = filterToQuery(filter)
+  const drilled = !!drill
+  // 两段日期 → 服务端区间（起含当天零点，止含当天 → 排他上界推到次日零点）；'' = 不限
+  const rangeMs = {
+    aStart: epochOf(range.aStart),
+    aEnd: range.aEnd ? dayEndExclusive(range.aEnd) : null,
+    bStart: epochOf(range.bStart),
+    bEnd: range.bEnd ? dayEndExclusive(range.bEnd) : null,
+  }
+  const rangeActive = !!(range.aStart || range.aEnd || range.bStart || range.bEnd)
+  useEffect(() => {
+    // 时间 tab 下四格全空没东西可比；列表层不拉（那边没有这张卡）
+    if (drilled || (compareTab === 'time' && !rangeActive)) {
+      setCompare(null)
+      return
+    }
+    const my = ++compareSeq.current
+    const qs = new URLSearchParams(scopeKey)
+    if (compareTab === 'volume') {
+      qs.set('compare', 'volume')
+      qs.set('count', String(volCount))
+    } else {
+      qs.set('compare', 'range')
+      if (rangeMs.aStart != null) qs.set('aStart', String(rangeMs.aStart))
+      if (rangeMs.aEnd != null) qs.set('aEnd', String(rangeMs.aEnd))
+      if (rangeMs.bStart != null) qs.set('bStart', String(rangeMs.bStart))
+      if (rangeMs.bEnd != null) qs.set('bEnd', String(rangeMs.bEnd))
+    }
+    api.get<AttemptCompare>(`/api/attempts/compare?${qs}`).then(
+      (r) => {
+        if (my !== compareSeq.current) return
+        setCompare(r)
+      },
+      () => {
+        if (my !== compareSeq.current) return
+        setCompare(null)
+      },
+    )
+  }, [scopeKey, drilled, tick, compareTab, rangeMs.aStart, rangeMs.aEnd, rangeMs.bStart, rangeMs.bEnd, rangeActive, volCount])
   useEffect(() => {
     const my = ++seq.current
     const cached = pageCache.get(key)
@@ -226,10 +395,10 @@ export default function HistoryView() {
   }
 
   /** 筛选微调（点侧栏格子、点 chip）：replace 写地址栏，不把每一步都压进浏览器历史。
-      统计层只写范围维度；列表层连模块、大类一起写（它们也在查询串里） */
+      统计层和列表层共用同一套查询串（含模块、大类）：统计卡片和对比卡跟着侧栏筛选走 */
   const writeFilter = (next: QuestionFilter): void => {
     const base = drill ? '/history/list' : '/history'
-    const q = filterToQuery(drill ? next : { ...next, modules: [], categories: [] })
+    const q = filterToQuery(next)
     navigate(q ? `${base}?${q}` : base, { replace: true })
   }
 
@@ -254,10 +423,10 @@ export default function HistoryView() {
   const stems = useStems(attempts.map((a) => a.qid))
   const left = page ? page.total - page.attempts.length : 0
   const rank = (module: string): number => bank?.modules.findIndex((m) => m.module === module) ?? -1
-  const groups = groupByModule(attempts, (m) => (rank(m) < 0 ? 99 : rank(m)))
+  const sections = groupByCategory(attempts, (m) => (rank(m) < 0 ? 99 : rank(m)))
   // 把可见顺序里的前后邻居登记给详情页：列表是分组的，相邻两行不是时间上相邻的两次作答，
-  // 「下一题」要跟用户看到的列表一致，不能按纯时间排序跳到别的模块里去
-  const flat = groups.flatMap((g) => g.categories.flatMap((c) => c.items))
+  // 「下一题」要跟用户看到的列表一致，不能按纯时间排序跳到别的大类里去
+  const flat = sections.flatMap((s) => s.items)
   for (let i = 0; i < flat.length; i++) {
     setNavNeighbors(`${flat[i].sessionId}:${flat[i].position}`, {
       prev: flat[i - 1] ?? null,
@@ -273,7 +442,7 @@ export default function HistoryView() {
     qs.set('from', 'history')
     return qs.toString()
   })()
-  // 当前 URL 上的范围筛选拆成 chip。模块、大类是下钻维度，不进范围条：统计层地址上永远没有它们
+  // 当前 URL 上的范围筛选拆成 chip。模块、大类不走范围条（侧栏里能改），其余维度点 ✕ 单独移除
   const scopeChips: ScopeChip[] = []
   for (const v of filter.qtypes) {
     scopeChips.push({
@@ -317,7 +486,7 @@ export default function HistoryView() {
       remove: () => writeFilter({ ...filter, regions: filter.regions.filter((x) => x !== v) }),
     })
   }
-  /** 清除全部范围筛选（模块、大类是下钻维度，不归它管） */
+  /** 清除全部范围筛选（模块、大类归侧栏管，不归它管） */
   const clearScope = (): void =>
     writeFilter({ ...filter, tags: [], qtypes: [], durations: [], results: [], years: [], regions: [] })
 
@@ -329,6 +498,12 @@ export default function HistoryView() {
     },
     { answered: 0, correct: 0 },
   )
+  // 对比卡：任何一组有作答才出；列头和差值在渲染前先算好，避免 JSX 里做可能为空的收敛
+  const ZERO_BUCKET: AttemptBucket = { answered: 0, correct: 0, avgMs: null }
+  const compareOn = compare && compare.periods.some((b) => b.answered > 0) ? compare : null
+  const dw = deltaTexts(compare?.periods[0] ?? ZERO_BUCKET, compare?.periods[1] ?? ZERO_BUCKET)
+  const periodCols: [string, string] =
+    compareTab === 'volume' ? [`之前 ${volCount} 题`, `最近 ${volCount} 题`] : ['旧段', '新段']
 
   const level2Title = drill?.category ? `${drill.module} · ${drill.category}` : drill?.module || '作答记录'
 
@@ -336,11 +511,9 @@ export default function HistoryView() {
     <Sheet>
       <TopBar active="history" />
       <div className={listStyles.layout}>
-        {drill && (
-          <aside className={listStyles.sidebar}>
-            <SideFilters bank={bank} value={filter} onChange={writeFilter} results scope={facets} tags={tagList} />
-          </aside>
-        )}
+        <aside className={listStyles.sidebar}>
+          <SideFilters bank={bank} value={filter} onChange={writeFilter} results scope={facets} tags={tagList} />
+        </aside>
 
         <main className={listStyles.content}>
           {drill === null ? (
@@ -368,64 +541,236 @@ export default function HistoryView() {
                 </div>
               ) : (
                 <>
-                  <p className={listStyles.note}>点一个模块或大类，看这一块的每次作答。</p>
-                  <div className={listStyles.lvCards}>
-                    <Card className={`${listStyles.lvCard} ${listStyles.lvAll}`} onOpen={() => drillTo({})}>
-                      <span className={listStyles.lvCardName}>全部</span>
-                      <Nums>
-                        <span className="num">{grand.answered}</span> 次 · 答对 <span className="num">{grand.correct}</span> · 正确率{' '}
-                        <span className="num">{formatPercent(grand.correct, grand.answered)}</span>
-                      </Nums>
-                      <span className={listStyles.lvCardGo}>{grand.answered} 次列表 →</span>
-                    </Card>
-                    {stats.map((x) => (
-                      <Card key={x.module} className={listStyles.lvCard} onOpen={() => drillTo({ module: x.module })}>
-                        <div className={listStyles.lvCardHead}>
-                          <span className={listStyles.lvCardName}>{x.module}</span>
-                          <span className={listStyles.lvCardGo}>{x.answered} 次列表 →</span>
+                  <p className={listStyles.note}>点一个大类，看这一块的每次作答；要整块列表就点节头上的「全部」或模块名。</p>
+                  <div className={listStyles.statsCols}>
+                    <div className={`${listStyles.statsMain} card`}>
+                      {/* 全部行：和模块节同款节头，不再单独占一张通栏卡 */}
+                      <div className={listStyles.lvModule}>
+                        <div className={listStyles.lvModuleHead}>
+                          <button
+                            type="button"
+                            className={listStyles.lvModuleName}
+                            title="进入全部作答的列表"
+                            onClick={() => drillTo({})}
+                          >
+                            全部
+                          </button>
+                          <span className={listStyles.lvCardNums}>
+                            <span className="num">{grand.answered}</span> 次 · 答对 <span className="num">{grand.correct}</span> · 正确率{' '}
+                            <span className="num">{formatPercent(grand.correct, grand.answered)}</span>
+                          </span>
                         </div>
-                        <Nums>
-                          <span className="num">{x.answered}</span> 次 · 答对 <span className="num">{x.correct}</span> · 正确率{' '}
-                          <span className="num">{formatPercent(x.correct, x.answered)}</span> · 平均用时 {avgText(x.avgMs)}
-                        </Nums>
-                        {x.categories.length > 1 && (
-                          <div className={listStyles.lvCats}>
-                            {x.categories.map((c) => (
-                              <button
+                      </div>
+                      {/* 模块分节：节头是可点的模块名 + 模块合计（右侧「整模块」入口），节内卡片以大类为单位 */}
+                      {stats.map((m) => (
+                        <section key={m.module} className={listStyles.lvModule} aria-label={m.module}>
+                          <div className={listStyles.lvModuleHead}>
+                            <button
+                              type="button"
+                              className={listStyles.lvModuleName}
+                              title={`进入 ${m.module} 的列表`}
+                              onClick={() => drillTo({ module: m.module })}
+                            >
+                              {m.module}
+                            </button>
+                            <span className={listStyles.lvCardNums}>
+                              <span className="num">{m.answered}</span> 次 · 正确率{' '}
+                              <span className="num">{formatPercent(m.correct, m.answered)}</span> · 平均用时 {avgText(m.avgMs)}
+                            </span>
+                          </div>
+                          <div className={listStyles.lvCardsFix}>
+                            {m.categories.map((c) => (
+                              <Card
                                 key={c.category}
-                                type="button"
-                                className={listStyles.lvCatChip}
-                                title={`进入 ${x.module} · ${c.category} 的列表`}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  drillTo({ module: x.module, category: c.category })
-                                }}
+                                className={listStyles.lvCard}
+                                onOpen={() => drillTo({ module: m.module, category: c.category || undefined })}
                               >
-                                {c.category} · {c.answered}
-                              </button>
+                                <div className={listStyles.lvCardHead}>
+                                  <span className={listStyles.lvCardName}>{c.category || '未分类'}</span>
+                                  <span className={listStyles.lvCardGo}>{c.answered} 次</span>
+                                </div>
+                                <Nums>
+                                  正确率 <span className="num">{formatPercent(c.correct, c.answered)}</span> · 平均用时{' '}
+                                  {avgText(c.avgMs)}
+                                </Nums>
+                              </Card>
                             ))}
                           </div>
+                        </section>
+                      ))}
+                    </div>
+                    {(compareOn || (recentGroups && recentGroups.length > 0)) && (
+                      <aside className={`${listStyles.statsSide} card`}>
+                        {compareOn && (
+                          <section className={listStyles.compareSection} aria-label="趋势对比">
+                            <div className={listStyles.compareTabs} role="tablist" aria-label="对比维度">
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={compareTab === 'time'}
+                                className={
+                                  compareTab === 'time'
+                                    ? `${listStyles.compareTab} ${listStyles.compareTabOn}`
+                                    : listStyles.compareTab
+                                }
+                                onClick={() => setCompareTab('time')}
+                              >
+                                按时间
+                              </button>
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={compareTab === 'volume'}
+                                className={
+                                  compareTab === 'volume'
+                                    ? `${listStyles.compareTab} ${listStyles.compareTabOn}`
+                                    : listStyles.compareTab
+                                }
+                                onClick={() => setCompareTab('volume')}
+                              >
+                                按体量
+                              </button>
+                            </div>
+                            {compareTab === 'time' ? (
+                              <div className={listStyles.compareCustom}>
+                                <label className={listStyles.compareField}>
+                                  <span className={listStyles.compareFieldLabel}>旧段</span>
+                                  <input
+                                    type="date"
+                                    className={listStyles.compareInput}
+                                    aria-label="旧段起"
+                                    value={range.aStart}
+                                    onChange={(e) => setRange({ ...range, aStart: e.target.value })}
+                                  />
+                                  <span className={listStyles.compareFieldLabel}>止</span>
+                                  <input
+                                    type="date"
+                                    className={listStyles.compareInput}
+                                    aria-label="旧段止"
+                                    value={range.aEnd}
+                                    onChange={(e) => setRange({ ...range, aEnd: e.target.value })}
+                                  />
+                                </label>
+                                <label className={listStyles.compareField}>
+                                  <span className={listStyles.compareFieldLabel}>新段</span>
+                                  <input
+                                    type="date"
+                                    className={listStyles.compareInput}
+                                    aria-label="新段起"
+                                    value={range.bStart}
+                                    onChange={(e) => setRange({ ...range, bStart: e.target.value })}
+                                  />
+                                  <span className={listStyles.compareFieldLabel}>止</span>
+                                  <input
+                                    type="date"
+                                    className={listStyles.compareInput}
+                                    aria-label="新段止"
+                                    value={range.bEnd}
+                                    onChange={(e) => setRange({ ...range, bEnd: e.target.value })}
+                                  />
+                                </label>
+                                <div className={listStyles.compareChips} role="group" aria-label="快捷口径">
+                                  {timeChips().map((c) => {
+                                    const on =
+                                      c.draft.aStart === range.aStart &&
+                                      c.draft.aEnd === range.aEnd &&
+                                      c.draft.bStart === range.bStart &&
+                                      c.draft.bEnd === range.bEnd
+                                    return (
+                                      <button
+                                        key={c.label}
+                                        type="button"
+                                        className={
+                                          on ? `${listStyles.compareChip} ${listStyles.compareChipOn}` : listStyles.compareChip
+                                        }
+                                        onClick={() => setRange(c.draft)}
+                                      >
+                                        {c.label}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className={listStyles.compareCustom}>
+                                <label className={listStyles.compareField}>
+                                  <span className={listStyles.compareFieldLabel}>最近</span>
+                                  <input
+                                    type="number"
+                                    className={listStyles.compareInput}
+                                    min={10}
+                                    max={1000}
+                                    aria-label="题量"
+                                    value={volCount}
+                                    onChange={(e) => {
+                                      const n = Number(e.target.value)
+                                      if (Number.isInteger(n) && n >= 10 && n <= 1000) setVolCount(n)
+                                    }}
+                                  />
+                                  <span className={listStyles.compareFieldLabel}>题 vs 之前同量</span>
+                                </label>
+                                <div className={listStyles.compareChips} role="group" aria-label="快捷题量">
+                                  {[50, 100, 200].map((n) => (
+                                    <button
+                                      key={n}
+                                      type="button"
+                                      className={
+                                        volCount === n
+                                          ? `${listStyles.compareChip} ${listStyles.compareChipOn}`
+                                          : listStyles.compareChip
+                                      }
+                                      onClick={() => setVolCount(n)}
+                                    >
+                                      {n} 题
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {compareOn && compareOn.periods.some((b) => b.answered > 0) && (
+                              <CompareTable
+                                cols={periodCols}
+                                rows={[
+                                  {
+                                    label: '作答',
+                                    values: [formatCount(compareOn.periods[0].answered), formatCount(compareOn.periods[1].answered)],
+                                    deltas: [null, dw.answered],
+                                  },
+                                  {
+                                    label: '正确率',
+                                    values: [pctOf(compareOn.periods[0]), pctOf(compareOn.periods[1])],
+                                    deltas: [null, dw.pct],
+                                  },
+                                  {
+                                    label: '平均用时',
+                                    values: [avgText(compareOn.periods[0].avgMs), avgText(compareOn.periods[1].avgMs)],
+                                    deltas: [null, dw.ms],
+                                  },
+                                ]}
+                              />
+                            )}
+                          </section>
                         )}
-                      </Card>
-                    ))}
+                        {recentGroups && recentGroups.length > 0 && (
+                          <section className={listStyles.groupSection} aria-label="最近题组">
+                            <div className={listStyles.sectionHead}>
+                              <h2 className="label">最近题组</h2>
+                              <a className={listStyles.moreLink} href="#/groups">
+                                全部题组 →
+                              </a>
+                            </div>
+                            <ul className={listStyles.groupGrid}>
+                              {recentGroups.map((g) => (
+                                <li key={g.session.id}>
+                                  <GroupRow group={g} from="history" />
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        )}
+                      </aside>
+                    )}
                   </div>
-                  {recentGroups && recentGroups.length > 0 && (
-                    <section className={listStyles.groupSection} aria-label="最近题组">
-                      <div className={listStyles.sectionHead}>
-                        <h2 className="label">最近题组</h2>
-                        <a className={listStyles.moreLink} href="#/groups">
-                          全部题组 →
-                        </a>
-                      </div>
-                      <ul className={listStyles.groupGrid}>
-                        {recentGroups.map((g) => (
-                          <li key={g.session.id}>
-                            <GroupRow group={g} from="history" />
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  )}
                 </>
               )}
             </>
@@ -463,8 +808,9 @@ export default function HistoryView() {
                 </p>
               ) : (
                 <>
-                  <QuestionGroups
-                    groups={groups}
+                  <CategorySections
+                    sections={sections}
+                    unit="次"
                     render={(a) => (
                       <QuestionRow
                         key={a.id}

@@ -69,7 +69,6 @@ export default function SideFilters({
         <span className={styles.sideLabel}>模块</span>
         {bank ? (
           <Cells
-            multi
             grid
             min={100}
             label="模块"
@@ -87,7 +86,6 @@ export default function SideFilters({
       <div>
         <span className={styles.sideLabel}>大类</span>
         <Cells
-          multi
           grid
           min={104}
           label="大类"
@@ -100,7 +98,6 @@ export default function SideFilters({
         <div>
           <span className={styles.sideLabel}>标签</span>
           <Cells
-            multi
             grid
             min={104}
             label="标签"
@@ -113,7 +110,6 @@ export default function SideFilters({
       <div>
         <span className={styles.sideLabel}>题型</span>
         <Cells
-          multi
           grid
           min={84}
           label="题型"
@@ -125,7 +121,6 @@ export default function SideFilters({
       <div>
         <span className={styles.sideLabel}>解题时长</span>
         <Cells
-          multi
           grid
           min={104}
           label="解题时长"
@@ -138,7 +133,6 @@ export default function SideFilters({
         <div>
           <span className={styles.sideLabel}>结果</span>
           <Cells
-            multi
             grid
             min={84}
             label="结果"
@@ -152,7 +146,6 @@ export default function SideFilters({
         <div>
           <span className={styles.sideLabel}>年份</span>
           <Cells
-            multi
             grid
             min={104}
             label="年份"
@@ -173,7 +166,6 @@ export default function SideFilters({
         <div>
           <span className={styles.sideLabel}>地区</span>
           <Cells
-            multi
             grid
             min={104}
             label="地区"

@@ -157,16 +157,27 @@ kbd {
   justify-content: center;
 }
 
-/* 定宽格子：格子撑满整行（auto-fit 会收掉空轨道），一行放几个由最小宽度决定 */
+/* 定宽格子：一行放几个由最小宽度决定，所有格子等宽、逐行对齐。
+   必须用 auto-fill（保留空轨道）：auto-fit 会收掉空轨道，行不满时剩下的
+   格子把整行瓜分拉宽，各行宽度就不一致了（比如只剩一个大类时占满一整行） */
 .cellsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--cell-min, 72px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--cell-min, 72px), 1fr));
+  /* 行不满时空轨道上没有格子，容器的外框（.cells 的上/左边框）会在空位上
+     悬出几段无主的线，所以这里不画外框，每个格子自带四边边框 */
+  border: 0;
+  /* 右/下留 1px：给最后一列/最后一行 margin 长出来的边框让位，免得撑出横向滚动 */
+  padding: 0 1px 1px 0;
 }
 
 .cellsGrid .cell {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  /* 补上左/上两边；margin 让相邻格子的边框重叠成一条发丝线 */
+  border-top: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
+  margin: 0 -1px -1px 0;
 }
 
 /* 快捷键提示：等宽、方角、发丝描边 */

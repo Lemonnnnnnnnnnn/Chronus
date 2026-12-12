@@ -127,9 +127,23 @@
 /* ---------- 统计层：多卡片的模块总览，点卡片进题目列表 ---------- */
 .lvCards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   border-top: 1px solid var(--line-strong);
   border-left: 1px solid var(--line-strong);
+}
+
+/* 定宽卡片行：卡片不随行宽拉伸，放不下就换行。每张卡自带四边框，
+   相邻边用负 margin 叠合成一条发丝线，格子线只画在有卡片的地方——
+   末尾空档是纯留白，不会再出现容器边线悬空在空档上的问题 */
+.lvCardsFix {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.lvCardsFix .lvCard {
+  flex: 0 1 320px;
+  border: 1px solid var(--line-strong);
+  margin: 0 -1px -1px 0;
 }
 
 .lvCard {
@@ -156,7 +170,7 @@
   outline-offset: -2px;
 }
 
-/* 「全部」卡：通栏一行 */
+/* 「全部」卡：通栏一行（题库页用） */
 .lvAll {
   flex-direction: row;
   flex-wrap: wrap;
@@ -198,6 +212,190 @@
 
 .lvCardNums .num {
   color: var(--ink);
+}
+
+/* ---------- 统计层：模块小节 + 节内大类卡片 ----------
+   模块保持分节（和明细列表同一套语言），节头是可点的模块名 + 模块合计，节内才是大类卡片 */
+.lvModule {
+  margin-top: 22px;
+}
+
+/* 全部行是首节，不留上距 */
+.statsMain > .lvModule:first-child {
+  margin-top: 0;
+}
+
+.lvModuleHead {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  margin-bottom: 10px;
+}
+
+.lvModuleName {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.lvModuleName:hover {
+  color: var(--accent);
+}
+
+/* 统计层两栏：左栏模块/大类统计、右栏最近题组，各裹一张卡；窄屏退回单栏 */
+.statsCols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 0 32px;
+  align-items: start;
+}
+
+.statsMain {
+  min-width: 0;
+  padding: 16px 20px 20px;
+}
+
+.statsSide {
+  min-width: 0;
+  padding: 14px 16px 16px;
+}
+
+.statsSide .groupSection {
+  margin-top: 0;
+}
+
+/* ---------- 趋势对比卡：按时间 / 按体量，两列小表 ----------
+   行间发丝线；差值用墨色小字说明方向（多/少、高/低、快/慢），不用红绿——趋势好坏让数字自己说话 */
+.compareSection {
+  margin-bottom: 18px;
+}
+
+/* 维度 Tab：占满一行的两块相邻卡片格；选中的用选中格子的语言（朱砂浅底 + 底线） */
+.compareTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 0 12px;
+  border: 1px solid var(--line-strong);
+}
+
+.compareTab {
+  padding: 7px 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.compareTab + .compareTab {
+  border-left: 1px solid var(--line-strong);
+}
+
+.compareTab:hover {
+  color: var(--ink);
+}
+
+.compareTabOn,
+.compareTabOn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* 自定义视图：默认直接摆参数（两段日期或最近 N 题），下面跟一排快捷便签 */
+.compareCustom {
+  margin: 0 0 10px;
+}
+
+.compareField {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+
+.compareFieldLabel {
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.compareInput {
+  flex: 1 1 96px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* 快捷便签：点一下把上面的自定义值填成预设；当前值恰好等于某张便签时高亮它 */
+.compareChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.compareChip {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.compareChip:hover {
+  border-color: var(--ink-3);
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.compareChipOn,
+.compareChipOn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.compareTable {
+  display: flex;
+  flex-direction: column;
+}
+
+.compareRow {
+  display: grid;
+  grid-template-columns: 56px 1fr 1fr;
+  gap: 0 10px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.compareRow:first-child {
+  border-top: 0;
+}
+
+.compareLabel {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.compareVal {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.compareDelta {
+  color: var(--ink-3);
+  font-size: 12px;
 }
 
 /* 大类小片：卡内直接点进大类 */
@@ -672,6 +870,15 @@
   .list {
     grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
   }
+
+  /* 窄屏时右栏题组退到主栏下方 */
+  .statsCols {
+    grid-template-columns: 1fr;
+  }
+
+  .statsSide {
+    margin-top: 16px;
+  }
 }
 
 @media (max-width: 980px) {
@@ -750,11 +957,11 @@
 .groupRow {
   display: grid;
   align-content: start;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr;
   grid-template-areas:
-    'title go'
-    'meta  meta';
-  gap: 4px 12px;
+    'title'
+    'meta';
+  gap: 4px;
   min-width: 0;
   padding: 12px 14px;
   border: 0;
@@ -778,16 +985,6 @@
   font-weight: 600;
   line-height: 1.5;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 两列：标题占满剩余宽度，「回看」贴右；宽格子也不会把「回看」甩到中间 */
-.groupRowGo {
-  grid-area: go;
-  align-self: center;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
   white-space: nowrap;
 }
 

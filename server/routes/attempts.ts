@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { row } from '../db'
-import { attemptFacets, attemptNeighbors, deleteAttempts, listAttempts } from '../history'
+import { attemptFacets, attemptNeighbors, attemptCompare, deleteAttempts, listAttempts } from '../history'
 import { newId } from '../ids'
 import { revealQuestion } from '../reveal'
 import { durationIds } from '../../shared/duration'
@@ -52,6 +52,16 @@ const Delete = z.object({
   ids: z.array(z.string().min(1)).min(1).max(500),
 })
 
+/** 对比卡的口径：任意两段时间区间或按体量；同筛选，不带分页 */
+const CompareQuery = List.omit({ limit: true, offset: true }).extend({
+  compare: z.enum(['range', 'volume']).default('range'),
+  aStart: z.coerce.number().int().optional(),
+  aEnd: z.coerce.number().int().optional(),
+  bStart: z.coerce.number().int().optional(),
+  bEnd: z.coerce.number().int().optional(),
+  count: z.coerce.number().int().min(1).max(1000).optional(),
+})
+
 /** 把作答整理成规范形式：字母大写、去重、按字母序；没有选择就是 null */
 function normalizeChosen(chosen: string | null | undefined): string | null {
   const letters = [...new Set((chosen ?? '').toUpperCase().match(/[A-H]/g) ?? [])].sort()
@@ -65,6 +75,41 @@ function normalizeChosen(chosen: string | null | undefined): string | null {
  */
 export function registerAttempts(api: Hono, deps: ApiDeps): void {
   // 要放在 /attempts/:id 这类带参数的路由前面；本文件里没有，顺序无妨
+  /** 同一筛选下的纵向对比：任意两段日期区间或最近 N 题 */
+  api.get('/attempts/compare', (c) => {
+    const parsed = CompareQuery.safeParse({
+      modules: c.req.queries('modules'),
+      categories: c.req.queries('categories'),
+      qtypes: c.req.queries('qtypes'),
+      durations: c.req.queries('durations'),
+      results: c.req.queries('results'),
+      years: c.req.queries('years'),
+      regions: c.req.queries('regions'),
+      tags: c.req.queries('tags'),
+      compare: c.req.query('compare') ?? undefined,
+      aStart: c.req.query('aStart') ?? undefined,
+      aEnd: c.req.query('aEnd') ?? undefined,
+      bStart: c.req.query('bStart') ?? undefined,
+      bEnd: c.req.query('bEnd') ?? undefined,
+      count: c.req.query('count') ?? undefined,
+    })
+    if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
+    const { compare } = parsed.data
+    if (compare === 'volume' && parsed.data.count == null) return c.json({ error: 'invalid_query' }, 400)
+    const range =
+      compare === 'range' &&
+      [parsed.data.aStart, parsed.data.aEnd, parsed.data.bStart, parsed.data.bEnd].some((v) => v != null)
+        ? {
+            aStart: parsed.data.aStart ?? null,
+            aEnd: parsed.data.aEnd ?? null,
+            bStart: parsed.data.bStart ?? null,
+            bEnd: parsed.data.bEnd ?? null,
+          }
+        : undefined
+    if (compare === 'range' && range === undefined) return c.json({ error: 'invalid_query' }, 400)
+    // attemptCompare 不看分页字段，补上字面默认值以满足 AttemptFilter 的形状
+    return c.json(attemptCompare(deps.db, { ...parsed.data, limit: 50, offset: 0 }, { mode: compare, range, count: parsed.data.count }))
+  })
   api.get('/attempts/neighbors', (c) => {
     const parsed = Neighbors.safeParse({
       modules: c.req.queries('modules'),

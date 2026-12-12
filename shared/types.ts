@@ -241,6 +241,22 @@ export interface AttemptFacets {
   regions: BankFacet<string>[]
 }
 
+/** 一组作答的汇总桶：周对比、会话前后半对比共用同一口径（含超时的次数、不含超时的平均用时） */
+export interface AttemptBucket {
+  answered: number
+  correct: number
+  /** 平均每题用时（毫秒），不含超时的；没有有效记录时为 null */
+  avgMs: number | null
+}
+
+/** 对比维度：按时间（任意两段日期区间）或按体量（最近 N 题 vs 之前 N 题） */
+export type AttemptCompareMode = 'range' | 'volume'
+
+/** 同一筛选下的纵向对比：periods 是两个口径（旧的/左边的在前，各恰好两列） */
+export interface AttemptCompare {
+  periods: [AttemptBucket, AttemptBucket]
+}
+
 /** 同一筛选下，某次作答的前一条和后一条（列表页进入题目后沿列表浏览用） */
 export interface AttemptNeighbors {
   prev: AttemptRecord | null

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { openAppDb } from './db'
-import { attemptFacets, attemptsById, listAttempts } from './history'
+import { attemptFacets, attemptsById, attemptCompare, listAttempts } from './history'
 
 /**
  * 作答记录。s1 是本机创建的会话（有题目清单）：
@@ -52,6 +52,65 @@ function fixture() {
 type Filter = Partial<Parameters<typeof listAttempts>[1]>
 const page = (attempts: { qid: string; sessionId: string }[]) => attempts.map((a) => `${a.sessionId}/${a.qid}`)
 const all = ['remote/q7', 's1/q5', 'remote/q6', 's1/q4', 's1/q3', 's1/q2', 's1/q1']
+
+test('attemptCompare：任意时间区间与按体量', () => {
+  const db = openAppDb(path.join(mkdtempSync(path.join(tmpdir(), 'chronus-compare-')), 'app.db'))
+  const session = db.prepare(
+    "INSERT INTO sessions (id, subject, mode, scope_json, total, status, started_at, updated_at) VALUES (?, 'xingce', 'mixed', '{}', ?, 'done', 1, 1)",
+  )
+  const attempt = db.prepare(
+    `INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, result, time_ms, timed_out, answered_at, updated_at)
+     VALUES (?, ?, ?, ?, 'xingce', '资料分析', '增长', ?, ?, 0, ?, ?)`,
+  )
+  const answer = (sid: string, id: string, seq: number, result: string, seconds: number, at: number) =>
+    attempt.run(id, sid, `q-${id}`, seq, result, seconds * 1000, at, at)
+  const at = (d: number, h: number) => new Date(2026, 11, d, h).getTime()
+  session.run('this', 4)
+  answer('this', 't0', 0, 'correct', 30, at(8, 9))
+  answer('this', 't1', 1, 'correct', 40, at(8, 10))
+  answer('this', 't2', 2, 'wrong', 60, at(8, 11))
+  answer('this', 't3', 3, 'wrong', 80, at(8, 12))
+  session.run('last', 2)
+  answer('last', 'l0', 0, 'correct', 20, at(1, 9))
+  answer('last', 'l1', 1, 'wrong', 50, at(1, 10))
+  session.run('nov', 1)
+  answer('nov', 'n0', 0, 'correct', 25, new Date(2026, 10, 20, 9).getTime())
+  const f = { subject: 'xingce', limit: 50, offset: 0 } as const
+  const day = (d: number) => new Date(2026, 11, d).getTime()
+  // 旧段 11 月（11-20 那条）、新段 12 月起（12-01 和 12-08 的 6 条）：止是排他上界
+  assert.deepEqual(
+    attemptCompare(db, f, {
+      mode: 'range',
+      range: { aStart: new Date(2026, 10, 1).getTime(), aEnd: day(1), bStart: day(1), bEnd: null },
+    }),
+    {
+      periods: [
+        { answered: 1, correct: 1, avgMs: 25000 },
+        { answered: 6, correct: 3, avgMs: 46667 },
+      ],
+    },
+  )
+  // 两段可重叠：旧段不限（全部 7 条），新段近 7 天（12-03→12-10 排他，只有 12-08 的 4 条）
+  assert.deepEqual(
+    attemptCompare(db, f, {
+      mode: 'range',
+      range: { aStart: null, aEnd: null, bStart: day(3), bEnd: day(10) },
+    }),
+    {
+      periods: [
+        { answered: 7, correct: 4, avgMs: 43571 },
+        { answered: 4, correct: 2, avgMs: 52500 },
+      ],
+    },
+  )
+  // 按体量：按作答时间从新到旧切，最近 3 题 vs 之前 3 题，更早的忽略
+  assert.deepEqual(attemptCompare(db, f, { mode: 'volume', count: 3 }), {
+    periods: [
+      { answered: 3, correct: 2, avgMs: 33333 },
+      { answered: 3, correct: 1, avgMs: 60000 },
+    ],
+  })
+})
 
 test('按时间倒序列出，带上是哪一组里的第几题', () => {
   const { db } = fixture()
@@ -155,7 +214,7 @@ test('按年份、地区筛选；统计按模块分组、模块按卷面顺序',
     },
   ])
   const full = listAttempts(db, { limit: 50, offset: 0 })
-  assert.deepEqual(full.byModule.map((g) => g.module), ['常识判断', '判断推理', '资料分析'])
+  assert.deepEqual(full.byModule.map((g) => g.module), ['判断推理', '资料分析', '常识判断'])
   // 模块合计把大类加总；大类作答数打平时按拼音序
   const tuili = full.byModule.find((g) => g.module === '判断推理')
   // 超时的不进平均用时：定义判断只有超时一条，avg 是逻辑判断的 130 秒和 30 秒

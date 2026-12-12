@@ -194,36 +194,13 @@
   flex-direction: column;
 }
 
-/* 一行放两组成对的小行：题量 | 出题 */
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 32px;
-  align-items: start;
-}
-
-.rowHorz .rowBody {
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  align-items: center;
-  padding-left: 16px;
-}
-
-/* 横排行里的格子撑满剩余宽度，不留悬空的边框线 */
-.rowHorz .cells {
-  flex: 1 1 auto;
-}
-
 .row {
   display: grid;
   grid-template-columns: 56px 1fr;
   padding: 18px 0;
-  border-top: 1px solid var(--line);
 }
 
 .rows .row:first-child {
-  border-top: 0;
   padding-top: 20px;
 }
 
@@ -670,10 +647,6 @@
     grid-template-columns: 1fr;
     /* 上下叠放时两栏各占自然高度，页面整体滚 */
     grid-template-rows: none;
-  }
-
-  .pair {
-    column-gap: 24px;
   }
 
   /* 叠放后左栏占满整行：去掉贴边的竖线和右侧留白，出题表单也不再缩进 */

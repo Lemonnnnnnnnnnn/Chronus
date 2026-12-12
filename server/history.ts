@@ -4,6 +4,9 @@ import { MODULE_ORDER } from './bankinfo'
 import { add, finish, newBucket, type AttemptLike, type Bucket } from './buckets'
 import { DURATIONS } from '../shared/duration'
 import type {
+  AttemptBucket,
+  AttemptCompare,
+  AttemptCompareMode,
   AttemptFacets,
   AttemptFilter,
   AttemptPage,
@@ -176,6 +179,55 @@ export function attemptStats(db: DatabaseSync, f: AttemptFilter): AttemptStatGro
         .sort((a, b) => b.answered - a.answered || a.category.localeCompare(b.category, 'zh')),
     }))
     .sort((a, b) => rank(a.module) - rank(b.module) || a.module.localeCompare(b.module, 'zh'))
+}
+
+/**
+ * 同一筛选下的纵向对比（统计层右侧的对比卡用），恰好两列：
+ * - 按时间（range）：任意两段日期区间，旧段/新段，起止都可以不填（不限）；预设口径由前端填区间实现；
+ * - 按体量（volume）：按作答时间从新到旧排，前 count 条为「最近 N」，再前 count 条为「之前 N」，更早的忽略。
+ * 口径与 attemptStats 一致：次数含超时，平均用时不含超时。
+ */
+export interface AttemptRange {
+  /** 旧段的起（含当天零点）与止（排他上界）；null = 不限 */
+  aStart: number | null
+  aEnd: number | null
+  /** 新段的起止，同上 */
+  bStart: number | null
+  bEnd: number | null
+}
+
+export function attemptCompare(
+  db: DatabaseSync,
+  f: AttemptFilter,
+  opts: { mode: AttemptCompareMode; range?: AttemptRange; count?: number },
+): AttemptCompare {
+  const { sql, args } = filterWhere(f)
+  const rs = rows<{ session_id: string; seq: number } & AttemptLike & { answered_at: number | null }>(
+    db,
+    `SELECT a.session_id, a.seq, a.result, a.time_ms, a.timed_out, COALESCE(a.answered_at, a.updated_at) AS answered_at ${FROM} WHERE ${sql}`,
+    ...args,
+  )
+  const periodBuckets = [newBucket(), newBucket()]
+  if (opts.mode === 'volume') {
+    // 最近 count 条进右列，再往前 count 条进左列，更早的忽略
+    const n = Math.max(1, Math.min(1000, opts.count ?? 100))
+    ;[...rs]
+      .sort((a, b) => (b.answered_at ?? 0) - (a.answered_at ?? 0))
+      .forEach((r, i) => {
+        if (i < n * 2) add(periodBuckets[i < n ? 1 : 0], r)
+      })
+  } else {
+    const r = opts.range ?? { aStart: null, aEnd: null, bStart: null, bEnd: null }
+    for (const row of rs) {
+      const at = row.answered_at
+      if (at == null) continue
+      if (at >= (r.aStart ?? Number.NEGATIVE_INFINITY) && at < (r.aEnd ?? Number.POSITIVE_INFINITY)) add(periodBuckets[0], row)
+      if (at >= (r.bStart ?? Number.NEGATIVE_INFINITY) && at < (r.bEnd ?? Number.POSITIVE_INFINITY)) add(periodBuckets[1], row)
+    }
+  }
+  return {
+    periods: [finish(periodBuckets[0]), finish(periodBuckets[1])] as [AttemptBucket, AttemptBucket],
+  }
 }
 
 /** 作答过的年份、地区（题目出处，按作答次数算）：统计页和侧栏筛选的选项。

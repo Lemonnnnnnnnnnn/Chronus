@@ -54,12 +54,12 @@ test('按模块和大类汇总题数、正确率和平均用时；超时的题�
   assert.equal(s.correct, 2)
   assert.equal(s.avgMs, 63333)
 
-  // 按卷面顺序排；题库里有、没做过的模块也列出
+  // 按固定展示顺序排；题库里有、没做过的模块也列出
   assert.deepEqual(
     s.modules.map((m) => m.module),
-    ['数量关系', '判断推理', '资料分析'],
+    ['判断推理', '资料分析', '数量关系'],
   )
-  const [shuliang, tuili, ziliao] = s.modules
+  const [tuili, ziliao, shuliang] = s.modules
   assert.equal(shuliang.answered, 0)
   assert.equal(shuliang.total, 50)
   assert.equal(shuliang.seen, 0)

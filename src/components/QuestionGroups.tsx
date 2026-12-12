@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { ModuleGroup } from '../lib/group'
+import type { ModuleGroup, CategorySection } from '../lib/group'
 import styles from './QuestionList.module.css'
 
 /**
@@ -32,6 +32,44 @@ export default function QuestionGroups<T extends { module: string; category: str
               <ul className={styles.list}>{c.items.map(render)}</ul>
             </div>
           ))}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * 以大类为单位的分节列表（作答记录的下钻列表用）：一节一个（模块, 大类），
+ * 节头是大类名和条数；同名大类跨多个模块时在名字后面补上模块名，免得分不清是哪块。
+ */
+export function CategorySections<T extends { module: string; category: string }>({
+  sections,
+  unit = '题',
+  render,
+}: {
+  sections: CategorySection<T>[]
+  /** 节头条数的单位：题目列表是「题」，作答列表是「次」 */
+  unit?: string
+  /** 每条的行（自带 li 格子） */
+  render: (item: T) => ReactNode
+}) {
+  const seen = new Set<string>()
+  const ambiguous = new Set<string>()
+  for (const s of sections) {
+    if (seen.has(s.category)) ambiguous.add(s.category)
+    seen.add(s.category)
+  }
+  return (
+    <div>
+      {sections.map((s) => (
+        <section key={`${s.module}\n${s.category}`} className={styles.group}>
+          <div className={styles.groupHead}>
+            <h2 className={styles.groupName}>{ambiguous.has(s.category) ? `${s.category} · ${s.module}` : s.category}</h2>
+            <span className={`${styles.groupCount} num`}>
+              {s.items.length} {unit}
+            </span>
+          </div>
+          <ul className={styles.list}>{s.items.map(render)}</ul>
         </section>
       ))}
     </div>
