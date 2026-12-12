@@ -3,7 +3,6 @@ import { Check, Edit2, Plus, Search, Trash2, X } from 'lucide-react'
 import type { ShenlunMaterialCategory, ShenlunStudyMaterial } from '../../shared/types'
 import NoteEditor from '../components/NoteEditor'
 import Sheet from '../components/Sheet'
-import ShenlunNav from '../components/ShenlunNav'
 import TopBar from '../components/TopBar'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
@@ -217,13 +216,12 @@ export default function ShenlunMaterialsView() {
 
   return (
     <Sheet>
-      <TopBar active="shenlun" />
-      <ShenlunNav active="materials" meta={`共 ${materials.length} 条素材`} />
+      <TopBar active="materials" subject="shenlun" />
       <main className={styles.page}>
         <div className={styles.header}>
           <div className={styles.titleRow}>
             <h1 className={styles.title}>自定义素材库</h1>
-            <span className={styles.sub}>自由分类 · Markdown 正文（可粘贴配图）· 随同步仓库跨设备同步</span>
+            <span className={`${styles.sub} num`}>共 {materials.length} 条 · 自由分类 · Markdown 正文（可粘贴配图）</span>
           </div>
           <button type="button" className="btn btn--primary btn--sm" onClick={() => void handleCreateMaterial()}>
             <Plus size={13} aria-hidden />

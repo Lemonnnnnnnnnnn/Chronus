@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import { Edit2, Plus, Power, Trash2 } from 'lucide-react'
 import { SHENLUN_MODULES, type ShenlunRubric, type ShenlunRubricScope } from '../../shared/types'
 import Sheet from '../components/Sheet'
-import ShenlunNav from '../components/ShenlunNav'
 import TopBar from '../components/TopBar'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
@@ -125,11 +124,15 @@ export default function ShenlunRubricsView() {
 
   return (
     <Sheet>
-      <TopBar active="shenlun" />
-      <ShenlunNav active="rubrics" meta={`已启用 ${enabledCount} / ${rubrics.length} 条`} />
+      <TopBar active="rubrics" subject="shenlun" />
       <main className={styles.page}>
         <div className={styles.header}>
-          <h1 className={styles.title}>评分准则（可选）</h1>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}>
+            <h1 className={styles.title}>评分准则（可选）</h1>
+            <span className="num" style={{ color: 'var(--ink-3)', fontSize: 13 }}>
+              已启用 {enabledCount} / {rubrics.length} 条
+            </span>
+          </div>
           <button type="button" className="btn btn--primary btn--sm" onClick={openCreate}>
             <Plus size={13} aria-hidden />
             <span>新增准则</span>

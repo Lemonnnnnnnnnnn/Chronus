@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Play, Search, Star } from 'lucide-react'
+import { BarChart3, ChevronDown, ChevronRight, Play, Search, Star } from 'lucide-react'
 import {
   SHENLUN_MODULES,
   type ShenlunBankInfo,
@@ -10,7 +10,6 @@ import {
 } from '../../shared/types'
 import Cells from '../components/Cells'
 import Sheet from '../components/Sheet'
-import ShenlunNav from '../components/ShenlunNav'
 import TopBar from '../components/TopBar'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
@@ -215,32 +214,39 @@ export default function ShenlunPracticeView() {
     return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'))
   }, [shenlunTags])
 
-  const navMeta = bank ? `${formatCount(bank.papers)} 套卷 · ${formatCount(bank.questions)} 题` : undefined
-
   return (
     <Sheet>
-      <TopBar active="shenlun" />
-      <ShenlunNav active="practice" meta={navMeta} />
+      <TopBar active="practice" subject="shenlun" />
       <main className={styles.page}>
         <div className={styles.header}>
           <div className={styles.headerLeft}>
             <h1 className={styles.title}>申论练习</h1>
             <span className={`${styles.sub} num`}>
-              {bank ? `题库版本 ${bank.version}` : bankReady === false ? '未加载申论题库' : '正在加载…'}
+              {bank
+                ? `${formatCount(bank.papers)} 套卷 · ${formatCount(bank.questions)} 题`
+                : bankReady === false
+                  ? '未加载申论题库'
+                  : '正在加载…'}
             </span>
           </div>
-          <div className={styles.modeWrap}>
-            <Cells
-              center
-              min={112}
-              label="练习维度"
-              value={[mode]}
-              onChange={([v]) => setMode((v as Mode) || 'papers')}
-              options={[
-                { value: 'papers', label: '按套卷' },
-                { value: 'special', label: '题型专项' },
-              ]}
-            />
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <a className="btn btn--sm" href="#/shenlun/stats">
+              <BarChart3 size={13} strokeWidth={1.75} aria-hidden />
+              <span>申论统计</span>
+            </a>
+            <div className={styles.modeWrap}>
+              <Cells
+                center
+                min={112}
+                label="练习维度"
+                value={[mode]}
+                onChange={([v]) => setMode((v as Mode) || 'papers')}
+                options={[
+                  { value: 'papers', label: '按套卷' },
+                  { value: 'special', label: '题型专项' },
+                ]}
+              />
+            </div>
           </div>
         </div>
 

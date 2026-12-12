@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FolderInput, Plus, X } from 'lucide-react'
-import type { BankInfo, TagInfo } from '../../shared/types'
+import { SHENLUN_MODULES, type BankInfo, type Subject, type TagInfo } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import styles from './TagManager.module.css'
@@ -9,16 +9,14 @@ import styles from './TagManager.module.css'
 type Entry = TagInfo
 
 /**
- * 标签管理（按大类分组）：标签按题库一级模块（判断推理、资料分析……）隔离，
- * 打标补全只列同大类的标签，这里就是它们各自的池子。每组一枚枚 chip：
- * 点名字改名（只在本大类内，撞上已有标签就合并），点「归类」挪到别的大类，点 × 删除（再点一次确认）。
- * 「＋ 新增」往池子里建一个还没挂题的标签：组头的建在本组大类，标题行的可选大类。
- * 未归类的条目（存量没回填上的）不出现在任何打标补全里，归好类才进池。
+ * 标签管理（按科目隔离，按大类/题型分组）：
+ * - 行测：按题库一级大类（判断推理、资料分析……）分组，打标补全只列同大类的标签；
+ * - 申论：按五大题型（归纳概括、综合分析、提出对策、贯彻执行、文章写作）分组，打标补全共享本科目全部标签。
  * 都是全局操作，随做题记录同步。
  */
-export default function TagManager() {
+export default function TagManager({ subject = 'xingce' }: { subject?: Subject }) {
   const [tags, setTags] = useState<Entry[] | null>(null)
-  /** 题库里有的大类（按题库顺序）：分组、归类下拉都用它 */
+  /** 当前科目题库的大类/题型列表（按题库顺序）：分组、归类下拉都用它 */
   const [modules, setModules] = useState<string[]>([])
   /** 正在改名 / 确认删除 / 归类的条目 */
   const [renaming, setRenaming] = useState<Entry | null>(null)
@@ -33,8 +31,10 @@ export default function TagManager() {
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  const subjectQs = subject === 'shenlun' ? '?subject=shenlun' : ''
+
   const load = (): void => {
-    api.get<{ tags: Entry[] }>('/api/tags').then(
+    api.get<{ tags: Entry[] }>(`/api/tags${subjectQs}`).then(
       (r) => setTags(r.tags),
       (err: unknown) => setError(describeError(err)),
     )
@@ -44,16 +44,20 @@ export default function TagManager() {
     load()
     api.get<{ banks: Record<string, BankInfo> }>('/api/bank').then(
       (r) => {
-        // 两科目的大类按题库顺序合并去重（现在只有行测有库）
-        const list: string[] = []
-        for (const bank of Object.values(r.banks)) {
-          for (const m of bank.modules) if (!list.includes(m.module)) list.push(m.module)
+        const bank = r.banks[subject]
+        if (bank?.modules.length) {
+          setModules(bank.modules.map((m) => m.module))
+        } else if (subject === 'shenlun') {
+          setModules([...SHENLUN_MODULES])
+        } else {
+          setModules([])
         }
-        setModules(list)
       },
-      () => {},
+      () => {
+        if (subject === 'shenlun') setModules([...SHENLUN_MODULES])
+      },
     )
-  }, [])
+  }, [subject])
 
   // 两步确认的「确认删除」三秒后自动退回
   useEffect(() => {
@@ -95,7 +99,7 @@ export default function TagManager() {
     setRenaming(null)
     if (!to || to === from.tag) return
     try {
-      await api.put('/api/tags', { from: from.tag, to, module: from.module })
+      await api.put('/api/tags', { from: from.tag, to, module: from.module, subject })
       load()
     } catch (err: unknown) {
       setError(describeError(err))
@@ -110,7 +114,9 @@ export default function TagManager() {
     }
     setConfirming(null)
     try {
-      await api.del(`/api/tags?tag=${encodeURIComponent(entry.tag)}&module=${encodeURIComponent(entry.module)}`)
+      const qs = new URLSearchParams({ tag: entry.tag, module: entry.module })
+      if (subject === 'shenlun') qs.set('subject', 'shenlun')
+      await api.del(`/api/tags?${qs}`)
       load()
     } catch (err: unknown) {
       setError(describeError(err))
@@ -121,7 +127,7 @@ export default function TagManager() {
     setClassifying(null)
     if (to === entry.module) return
     try {
-      await api.put('/api/tags/classify', { tag: entry.tag, from: entry.module, to })
+      await api.put('/api/tags/classify', { tag: entry.tag, from: entry.module, to, subject })
       load()
     } catch (err: unknown) {
       setError(describeError(err))
@@ -139,7 +145,7 @@ export default function TagManager() {
     setAdding(null)
     if (!name) return
     try {
-      await api.post('/api/tags', { tag: name, module })
+      await api.post('/api/tags', { tag: name, module, subject })
       setDraft('')
       load()
     } catch (err: unknown) {
@@ -172,7 +178,9 @@ export default function TagManager() {
           {addChip(null)}
         </div>
         <p className={styles.note}>
-          还没有标签。点「＋ 新增」建一个（选好大类），或者出对错后在题目栏点「标签」或按 T——打上的标签会归进那道题的大类。
+          {subject === 'shenlun'
+            ? '还没有申论标签。点「＋ 新增」建一个，或在申论答题工作台审题区点「标签」直接打标；答题页补全会共享本科目全部标签。'
+            : '还没有标签。点「＋ 新增」建一个（选好大类），或者出对错后在题目栏点「标签」或按 T——打上的标签会归进那道题的大类。'}
         </p>
       </div>
     )
@@ -180,7 +188,7 @@ export default function TagManager() {
   return (
     <div className={styles.wrap}>
       <div className={styles.head}>
-        <h1 className={styles.title}>标签</h1>
+        <h1 className={styles.title}>{subject === 'shenlun' ? '申论标签' : '标签'}</h1>
         {addChip(null)}
       </div>
       <div className={styles.groups}>
@@ -191,7 +199,11 @@ export default function TagManager() {
               {module !== '' && addChip(module)}
             </div>
             {module === '' && (
-              <p className={styles.hint}>未归类的标签不出现在打标时的选项里，点「归类」归到大类后才能选到。</p>
+              <p className={styles.hint}>
+                {subject === 'shenlun'
+                  ? '尚未归到具体题型的申论标签，点「归类」可整理到五大题型下；答题页补全仍可正常选用。'
+                  : '未归类的标签不出现在打标时的选项里，点「归类」归到大类后才能选到。'}
+              </p>
             )}
             <div className={styles.flow}>
               {entriesOf(module).map((t) =>

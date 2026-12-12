@@ -58,16 +58,33 @@ export default function TagEditor({
     }
   }, [qid])
 
-  // 全部标签（搜索补全用）：按大类隔离，每次打开输入框都重新拉。上一题刚建的标签，
-  // 下一题打开就得能搜到，缓存一份用到底会选不到
+  // 全部标签（搜索补全用）：
+  // - 行测按大类隔离（?module=…），维持与既有行为一致；
+  // - 申论按科目隔离但不按题型隔离（?subject=shenlun），跨五大题型共享标签并按名字合并计数。
   useEffect(() => {
     if (!editing) return
     const params = new URLSearchParams()
-    if (subject !== 'xingce') params.set('subject', subject)
-    if (questionModule) params.set('module', questionModule)
+    if (subject === 'shenlun') {
+      params.set('subject', 'shenlun')
+    } else if (questionModule) {
+      params.set('module', questionModule)
+    }
     const qs = params.toString() ? `?${params.toString()}` : ''
     api.get<{ tags: TagInfo[] }>(`/api/tags${qs}`).then(
-      (r) => setAll(r.tags),
+      (r) => {
+        if (subject !== 'shenlun') {
+          setAll(r.tags)
+          return
+        }
+        // 申论同名标签可能挂在不同题型下产生多条记录，补全下拉里合并为一条并累加次数
+        const merged = new Map<string, TagInfo>()
+        for (const item of r.tags) {
+          const prev = merged.get(item.tag)
+          if (prev) prev.count += item.count
+          else merged.set(item.tag, { ...item })
+        }
+        setAll([...merged.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh')))
+      },
       () => {},
     )
   }, [editing, questionModule, subject])

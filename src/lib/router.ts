@@ -50,8 +50,8 @@ export type Route =
   | { name: 'settings' }
   /** 标签管理：给题打的自由标签统一改名、删除 */
   | { name: 'tags' }
-  /** 申论模块二级页：练习（套卷/专项）、自定义素材、记录与统计、评分准则 */
-  | { name: 'shenlun'; sub: 'practice' | 'materials' | 'history' | 'rubrics' }
+  /** 申论模块各页面：练习、素材、收藏（两层）、作答记录、标签、评分准则、统计 */
+  | { name: 'shenlun'; sub: 'practice' | 'materials' | 'starred' | 'history' | 'tags' | 'rubrics' | 'stats'; list?: boolean }
   /** 申论答题与复盘工作台：#/shenlun/work/<qid>?attempt=<id> */
   | { name: 'shenlun-work'; qid: string; attemptId?: string }
   | { name: 'not-found' }
@@ -85,8 +85,13 @@ export function parseRoute(path: string): Route {
   if (head === 'shenlun') {
     if (seg.length === 1) return { name: 'shenlun', sub: 'practice' }
     if (second === 'materials' && seg.length === 2) return { name: 'shenlun', sub: 'materials' }
+    if (second === 'starred' && (seg.length === 2 || (seg.length === 3 && third === 'list'))) {
+      return { name: 'shenlun', sub: 'starred', list: third === 'list' }
+    }
     if (second === 'history' && seg.length === 2) return { name: 'shenlun', sub: 'history' }
+    if (second === 'tags' && seg.length === 2) return { name: 'shenlun', sub: 'tags' }
     if (second === 'rubrics' && seg.length === 2) return { name: 'shenlun', sub: 'rubrics' }
+    if (second === 'stats' && seg.length === 2) return { name: 'shenlun', sub: 'stats' }
     if (second === 'work' && third) {
       return {
         name: 'shenlun-work',
@@ -96,6 +101,33 @@ export function parseRoute(path: string): Route {
     }
   }
   return { name: 'not-found' }
+}
+
+/** 申论收藏页两层路由：#/shenlun/starred 是统计卡层，#/shenlun/starred/list?... 是筛选列表层 */
+export interface ShenlunStarredRoute {
+  list: boolean
+  modules: string[]
+  categories: string[]
+  tags: string[]
+  years: number[]
+  regions: string[]
+}
+
+export function parseShenlunStarredRoute(path: string): ShenlunStarredRoute {
+  const [pure, query = ''] = path.split('?')
+  const qs = new URLSearchParams(query)
+  const seg = pure.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+  return {
+    list: seg[2] === 'list',
+    modules: qs.getAll('modules'),
+    categories: qs.getAll('categories'),
+    tags: qs.getAll('tags'),
+    years: qs
+      .getAll('years')
+      .map((v) => Number(v))
+      .filter((n) => Number.isInteger(n) && n > 0),
+    regions: qs.getAll('regions'),
+  }
 }
 
 /** 列表页自己用的路由：统计层还是某块的列表层，带着路由里的模块、大类 */

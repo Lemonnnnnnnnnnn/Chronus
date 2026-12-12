@@ -11,8 +11,10 @@ import TagsView from './views/TagsView'
 import HomeView from './views/HomeView'
 import ShenlunPracticeView from './views/ShenlunPracticeView'
 import ShenlunMaterialsView from './views/ShenlunMaterialsView'
+import ShenlunLibraryView from './views/ShenlunLibraryView'
 import ShenlunHistoryView from './views/ShenlunHistoryView'
 import ShenlunRubricsView from './views/ShenlunRubricsView'
+import ShenlunStatsView from './views/ShenlunStatsView'
 import ShenlunWorkView from './views/ShenlunWorkView'
 import { bootstrap } from './lib/api'
 import { parseRoute, useHashPath } from './lib/router'
@@ -60,11 +62,14 @@ export default function App() {
     case 'settings':
       return <SettingsView />
     case 'tags':
-      return <TagsView />
+      return <TagsView subject="xingce" />
     case 'shenlun':
       if (route.sub === 'materials') return <ShenlunMaterialsView />
+      if (route.sub === 'starred') return <ShenlunLibraryView />
       if (route.sub === 'history') return <ShenlunHistoryView />
+      if (route.sub === 'tags') return <TagsView subject="shenlun" />
       if (route.sub === 'rubrics') return <ShenlunRubricsView />
+      if (route.sub === 'stats') return <ShenlunStatsView />
       return <ShenlunPracticeView />
     case 'shenlun-work':
       return <ShenlunWorkView key={route.qid} qid={route.qid} attemptId={route.attemptId} />
