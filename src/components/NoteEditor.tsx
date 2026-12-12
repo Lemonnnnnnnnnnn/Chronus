@@ -4,6 +4,7 @@ import { Crepe, CrepeFeature } from '@milkdown/crepe'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import '@milkdown/crepe/theme/common/style.css'
 import { resolveUploadPath, uploadNoteImage } from '../lib/uploads'
+import { normalizeMathDelimiters } from '../lib/markdown'
 import ImageLightbox from './ImageLightbox'
 import styles from './NoteEditor.module.css'
 
@@ -118,7 +119,19 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
     const onTransfer = (e: ClipboardEvent | DragEvent): void => {
       const transfer = e instanceof DragEvent ? e.dataTransfer : e.clipboardData
       const file = [...(transfer?.files ?? [])].find((f) => f.type.startsWith('image/'))
-      if (!file) return
+      if (!file) {
+        // 文本粘贴：AI 回答惯用的 \(…\) 定界符 MilkDown 的 remark 管道不认，\( 的反斜杠
+        // 会被 CommonMark 转义规则吃掉，公式退化成字面括号残骸。归一化成 $…$ 再插进去；
+        // 没变化就不拦，让编辑器按原逻辑处理（拖拽文本不拦，只管粘贴）
+        if (e instanceof DragEvent) return
+        const text = transfer?.getData('text/plain') ?? ''
+        const normalized = normalizeMathDelimiters(text)
+        if (!text || normalized === text) return
+        e.preventDefault()
+        e.stopPropagation()
+        crepe?.editor.action(insert(normalized, true))
+        return
+      }
       // 捕获阶段拦下来，别让浏览器把图当正文粘进编辑器
       e.preventDefault()
       e.stopPropagation()
@@ -159,6 +172,14 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
     void previous
       .then(() => {
         if (cancelled) return
+        // 重建（挂载、进出源码模式）前把文档源里的 \(…\)/\[…\] 归一化成 $…$/$$…$$：
+        // 旧笔记和「记入笔记」追加的内容可能还带着 LaTeX 圆括号定界符，直接解析会被吃成字面括号。
+        // 变化时回写 onChange，让外层把修正后的文本存下来（幂等，不会反复触发保存）
+        const prepared = normalizeMathDelimiters(docRef.current)
+        if (prepared !== docRef.current) {
+          docRef.current = prepared
+          onChangeRef.current(prepared)
+        }
         crepe = new Crepe({
           root,
           defaultValue: docRef.current,

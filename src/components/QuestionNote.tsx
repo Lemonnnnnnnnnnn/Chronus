@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { QuestionNote as SavedNote } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
+import { normalizeMathDelimiters } from '../lib/markdown'
 import NoteEditor from './NoteEditor'
 import styles from './AiExplain.module.css'
 
@@ -51,7 +52,9 @@ export default function QuestionNote({ qid, apiRef }: { qid: string; apiRef: Ref
     apiRef.current = {
       append: async (markdown) => {
         if (savedRef.current === null) return { ok: false, reason: '笔记还没加载好' }
-        const merged = textRef.current + markdown
+        // AI 回答里的 \(…\) 定界符 MilkDown 不认（解析时反斜杠被转义吃掉），入库前先归一化成 $…$
+        const normalized = normalizeMathDelimiters(markdown)
+        const merged = textRef.current + normalized
         if (merged.length > MAX_LENGTH) return { ok: false, reason: `笔记最长 ${MAX_LENGTH} 字，装不下了` }
         try {
           const note = await api.put<SavedNote>(path, { text: merged })

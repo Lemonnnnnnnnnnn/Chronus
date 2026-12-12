@@ -3,6 +3,7 @@ import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
 import { Streamdown } from 'streamdown'
 import 'streamdown/styles.css'
+import 'katex/dist/katex.min.css'
 import { AlertTriangle, Check, Copy, NotebookPen, RefreshCw, SendHorizontal, Sparkles } from 'lucide-react'
 import type {
   AiConversation,
@@ -12,7 +13,7 @@ import type {
 } from '../../shared/types'
 import { ApiError, api, apiFetch } from '../lib/api'
 import { describeError } from '../lib/errors'
-import { cjkPlugin } from '../lib/markdown'
+import { cjkPlugin, mathPlugin, normalizeMathDelimiters } from '../lib/markdown'
 import type { NoteApi } from './QuestionNote'
 import styles from './ShenlunGradePanel.module.css'
 
@@ -362,8 +363,8 @@ export default function ShenlunGradePanel({
               const isLast = idx === messages.length - 1
               return (
                 <div key={m.id} className={styles.msgAssistant}>
-                  <Streamdown plugins={{ cjk: cjkPlugin }} isAnimating={asking && isLast}>
-                    {content}
+                  <Streamdown plugins={{ math: mathPlugin, cjk: cjkPlugin }} isAnimating={asking && isLast}>
+                    {normalizeMathDelimiters(content)}
                   </Streamdown>
                   {!(asking && isLast) && content && (
                     <div className={styles.msgActions}>

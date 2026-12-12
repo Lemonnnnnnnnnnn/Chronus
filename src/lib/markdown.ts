@@ -1,4 +1,5 @@
 import remarkCjkFriendly from 'remark-cjk-friendly'
+import { createMathPlugin } from '@streamdown/math'
 import type { CjkPlugin } from 'streamdown'
 
 /**
@@ -19,4 +20,35 @@ export const cjkPlugin: CjkPlugin = {
   remarkPlugins: [],
   remarkPluginsBefore: [remarkCjkFriendly],
   remarkPluginsAfter: [],
+}
+
+/**
+ * 数学公式渲染插件。remark-math 默认只认 $$…$$（块级），单 $ 是关着的（防美元金额误判）；
+ * 但这里的内容几乎全来自 LLM 和笔记——笔记编辑器（Milkdown Crepe）一直就支持 $…$ 行内公式，
+ * AI 追问也常输出数学，两边都得把单 $ 打开，否则编辑器里能显示的公式到预览端变字面文本。
+ * 金额误判在公考中文内容里几乎不会出现，代价可接受。
+ */
+export const mathPlugin = createMathPlugin({ singleDollarTextMath: true })
+
+/** 代码围栏和行内代码 span：里面的 \( \) 是讲解语法用的字面文本，不做定界符替换 */
+const CODE_SEGMENT = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/g
+
+/**
+ * 把 LLM 惯用的 \(…\) / \[…\] 公式定界符换成 remark-math 认的 $…$ / $$…$$。
+ *
+ * \( \) 在 LaTeX 里合法（LaTeX2e 推荐写法），但 remark-math 只认 $ 定界符，
+ * 而 \( 会先被 CommonMark 转义规则吃掉反斜杠，公式退化成字面括号残骸，
+ * 所以必须在进渲染器之前归一化。代码段不动，避免破坏讲解语法的字面示例。
+ */
+export function normalizeMathDelimiters(text: string): string {
+  // split 带捕获组：奇数位是代码段（原样保留），偶数位才是要处理的正文
+  return text
+    .split(CODE_SEGMENT)
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment
+      return segment
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, body: string) => `$$${body}$$`)
+        .replace(/\\\(([^\n]*?)\\\)/g, (_, body: string) => `$${body}$`)
+    })
+    .join('')
 }

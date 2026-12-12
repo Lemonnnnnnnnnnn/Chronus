@@ -2,14 +2,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject, t
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
 import { Streamdown } from 'streamdown'
-import { math } from '@streamdown/math'
 import 'streamdown/styles.css'
 import 'katex/dist/katex.min.css'
 import { Check, Copy, NotebookPen, RefreshCw, SendHorizontal } from 'lucide-react'
 import type { AiConversation, AttemptView, ExplainResponse, XingceExplanation } from '../../shared/types'
 import { ApiError, api, apiFetch } from '../lib/api'
 import { describeError } from '../lib/errors'
-import { cjkPlugin } from '../lib/markdown'
+import { cjkPlugin, mathPlugin, normalizeMathDelimiters } from '../lib/markdown'
 import type { NoteApi } from './QuestionNote'
 import styles from './AiExplain.module.css'
 
@@ -181,8 +180,8 @@ export default function AiContent({ sessionId, attempt, noteApi }: { sessionId: 
                         配套的 Tailwind 类本项目没有，会按钮堆叠、高表格溢出限高容器叠住后续正文。
                         对话区自己会滚动，表格完整排开即可；复制有每条消息自己的按钮。
                       */}
-                      <Streamdown plugins={{ math, cjk: cjkPlugin }} isAnimating={asking && last} controls={false} tableMaxHeight={0}>
-                        {textOf(message)}
+                      <Streamdown plugins={{ math: mathPlugin, cjk: cjkPlugin }} isAnimating={asking && last} controls={false} tableMaxHeight={0}>
+                        {normalizeMathDelimiters(textOf(message))}
                       </Streamdown>
                     </div>
                   : <p>{textOf(message)}</p>}

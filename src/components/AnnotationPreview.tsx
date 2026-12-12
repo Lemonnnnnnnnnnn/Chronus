@@ -1,18 +1,14 @@
 import { Streamdown } from 'streamdown'
-import { createMathPlugin } from '@streamdown/math'
 import 'streamdown/styles.css'
 import 'katex/dist/katex.min.css'
 import { resolveNoteImages } from '../lib/uploads'
-import { cjkPlugin } from '../lib/markdown'
+import { cjkPlugin, mathPlugin, normalizeMathDelimiters } from '../lib/markdown'
 import styles from './AnnotationPreview.module.css'
 
 const MAX_WIDTH = 420
 
-// 笔记里行内公式写的是 $x^2$（编辑器的提示语就这么写），Streamdown 默认只认 $$…$$，这里把单 $ 打开
-const math = createMathPlugin({ singleDollarTextMath: true })
-
 // 和编辑器解析端同一个 cjk-friendly 扩展，两侧判读一致（见 src/lib/markdown.ts）
-const plugins = { math, cjk: cjkPlugin }
+const plugins = { math: mathPlugin, cjk: cjkPlugin }
 
 /**
  * 划词批注的悬停预览卡片：只读渲染批注文字（markdown + LaTeX），不开编辑器。
@@ -63,7 +59,7 @@ export default function AnnotationPreview({
         高表格溢出限高容器跟后续正文重叠。卡片自己就能滚动，表格完整排开即可。
       */}
       <Streamdown plugins={plugins} className={styles.body} controls={false} tableMaxHeight={0}>
-        {resolveNoteImages(note)}
+        {normalizeMathDelimiters(resolveNoteImages(note))}
       </Streamdown>
     </div>
   )
