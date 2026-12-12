@@ -441,3 +441,97 @@ test('接口：列出全部标签、看/改一道题的标签（module 服务端
   assert.equal(bad.status, 400)
   db.close()
 })
+
+test('双科标签严格隔离：同名标签与池行主键互不冲突，申论改名/归类/删除不波及行测', () => {
+  const db = openAppDb(path.join(mkdtempSync(path.join(tmpdir(), 'chronus-tags-sl-')), 'app.db'))
+
+  // 两科分别新增同名池行，验证主键规则（xingce 用 ":name"，shenlun 用 "shenlun::name"）
+  addTag(db, '高频', '判断推理', 1000, 'xingce')
+  addTag(db, '高频', '归纳概括', 1100, 'shenlun')
+  const ids = (
+    db.prepare('SELECT id, subject, module FROM question_tags WHERE deleted = 0 ORDER BY id').all() as {
+      id: string
+      subject: string
+      module: string
+    }[]
+  ).map((r) => [r.id, r.subject, r.module])
+  assert.deepEqual(ids, [
+    [':高频', 'xingce', '判断推理'],
+    ['shenlun::高频', 'shenlun', '归纳概括'],
+  ])
+
+  // 两科分别挂题，并验证各自查询互不可见
+  setTags(db, 'q1', 'xingce', '判断推理', ['高频', '行测独有'], 1200)
+  setTags(db, 'slq:1', 'shenlun', '归纳概括', ['高频', '基层治理'], 1300)
+  setTags(db, 'slq:2', 'shenlun', '文章写作', ['范文立意'], 1400)
+
+  assert.deepEqual(
+    allTags(db, undefined, 'xingce').map((t) => `${t.module}:${t.tag}:${t.count}`),
+    ['判断推理:行测独有:1', '判断推理:高频:1'],
+  )
+  // 申论查全量（不带 module）返回跨题型的全部申论标签，供答题页补全池共享
+  assert.deepEqual(
+    allTags(db, undefined, 'shenlun').map((t) => `${t.module}:${t.tag}:${t.count}`),
+    ['归纳概括:基层治理:1', '文章写作:范文立意:1', '归纳概括:高频:1'],
+  )
+
+  // 申论内改名、归类、删除同名标签，行测同名标签完好无损
+  renameTag(db, '高频', '重点', '归纳概括', 2000, 'shenlun')
+  classifyTag(db, '重点', '归纳概括', '综合分析', 2100, 'shenlun')
+  assert.deepEqual(
+    allTags(db, undefined, 'xingce').map((t) => `${t.module}:${t.tag}:${t.count}`),
+    ['判断推理:行测独有:1', '判断推理:高频:1'],
+  )
+  assert.ok(allTags(db, undefined, 'shenlun').some((t) => t.module === '综合分析' && t.tag === '重点'))
+
+  deleteTag(db, '重点', '综合分析', 2200, 'shenlun')
+  assert.ok(allTags(db, undefined, 'xingce').some((t) => t.tag === '高频' && t.count === 1))
+  assert.ok(!allTags(db, undefined, 'shenlun').some((t) => t.tag === '重点'))
+  db.close()
+})
+
+test('接口：申论标签管理带 subject 隔离，申论补全查询不按题型隔离', async () => {
+  const { db, app } = apiFixture()
+  setTags(db, 'q1', 'xingce', '判断推理', ['对称'], 1000)
+  setTags(db, 'slq:1', 'shenlun', '归纳概括', ['民生'], 1000)
+  setTags(db, 'slq:2', 'shenlun', '贯彻执行', ['格式'], 1000)
+
+  // 新增申论池行
+  const addRes = await app.request('/tags', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tag: '金句', module: '文章写作', subject: 'shenlun' }),
+  })
+  assert.equal(addRes.status, 200)
+
+  // 申论不带 module 查全科目（跨题型补全与管理列表）
+  const slList = await (await app.request('/tags?subject=shenlun')).json()
+  assert.deepEqual(
+    slList.tags.map((t: { tag: string }) => t.tag).sort(),
+    ['民生', '格式', '金句'].sort(),
+  )
+
+  // 行测默认不带 subject，绝对看不到申论标签
+  const xcList = await (await app.request('/tags')).json()
+  assert.deepEqual(xcList.tags.map((t: { tag: string }) => t.tag), ['对称'])
+
+  // 申论归类与改名、删除均带 subject=shenlun，不影响行测
+  const clsRes = await app.request('/tags/classify', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tag: '金句', from: '文章写作', to: '综合分析', subject: 'shenlun' }),
+  })
+  assert.equal(clsRes.status, 200)
+  const renRes = await app.request('/tags', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ from: '金句', to: '名言', module: '综合分析', subject: 'shenlun' }),
+  })
+  assert.equal(renRes.status, 200)
+  const delRes = await app.request('/tags?tag=%E5%90%8D%E8%A8%80&module=%E7%BB%BC%E5%90%88%E5%88%86%E6%9E%90&subject=shenlun', {
+    method: 'DELETE',
+  })
+  assert.equal(delRes.status, 200)
+  assert.deepEqual((await (await app.request('/tags')).json()).tags.map((t: { tag: string }) => t.tag), ['对称'])
+  db.close()
+})

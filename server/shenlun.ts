@@ -19,6 +19,8 @@ import {
   type ShenlunRefAnswer,
   type ShenlunRubric,
   type ShenlunRubricScope,
+  type ShenlunStarredModuleStat,
+  type ShenlunStarredPage,
   type ShenlunStats,
   type ShenlunStatsModule,
   type ShenlunStudyMaterial,
@@ -464,6 +466,124 @@ export function listShenlunQuestions(
     offset,
   )
   return { total, questions: enrichQuestions(db, page) }
+}
+
+export interface ShenlunStarredFilter {
+  modules?: string[]
+  categories?: string[]
+  years?: number[]
+  regions?: string[]
+  tags?: string[]
+}
+
+/**
+ * 申论收藏汇总与列表：
+ * - 第一层统计卡：基于全部申论收藏按五大题型汇总题数、累计作答次数、最近作答时间及细分考点；
+ * - 第二层列表：按题型/考点/标签/年份/地区筛选返回收藏题（最近作答或最近收藏在前）。
+ * 严格限定 subject = 'shenlun'，与行测收藏完全隔离。
+ */
+export function listShenlunStarred(
+  bank: Bank,
+  db: DatabaseSync,
+  filter: ShenlunStarredFilter = {},
+): ShenlunStarredPage {
+  const favRows = rows<{ qid: string; updated_at: number }>(
+    db,
+    "SELECT qid, updated_at FROM favorites WHERE subject = 'shenlun' AND starred = 1 AND deleted = 0 ORDER BY updated_at DESC",
+  )
+  if (!favRows.length) {
+    return {
+      totalAll: 0,
+      total: 0,
+      byModule: [],
+      questions: [],
+      facets: { years: [], regions: [], tags: [] },
+    }
+  }
+
+  const favAt = new Map(favRows.map((r) => [r.qid, r.updated_at]))
+  const favQids = favRows.map((r) => r.qid)
+  const bankRows: BankQuestionRow[] = []
+  for (let i = 0; i < favQids.length; i += 500) {
+    const part = favQids.slice(i, i + 500)
+    bankRows.push(
+      ...bank.query<BankQuestionRow>(
+        `SELECT qid, paper_id, seq, module, category, stem_html, requirements, score, word_limit, word_limit_text,
+                ref_answer_html, analysis_html, material_refs_json, region, year, paper, paper_type
+           FROM questions WHERE qid IN (${part.map(() => '?').join(',')})`,
+        ...part,
+      ),
+    )
+  }
+
+  const enriched = enrichQuestions(db, bankRows).sort((a, b) => {
+    const ta = a.lastAnsweredAt ?? favAt.get(a.qid) ?? 0
+    const tb = b.lastAnsweredAt ?? favAt.get(b.qid) ?? 0
+    return tb - ta || b.year - a.year || a.seq - b.seq
+  })
+
+  // 第一层统计卡与筛选选项永远基于全部申论收藏计算，不随侧栏筛选萎缩
+  const modMap = new Map<
+    string,
+    { count: number; attempts: number; lastAnsweredAt: number | null; cats: Map<string, number> }
+  >()
+  const yearCounts = new Map<number, number>()
+  const regionCounts = new Map<string, number>()
+  const tagCounts = new Map<string, number>()
+
+  for (const q of enriched) {
+    const mod = q.module || '归纳概括'
+    const entry = modMap.get(mod) ?? { count: 0, attempts: 0, lastAnsweredAt: null, cats: new Map() }
+    entry.count++
+    entry.attempts += q.attemptCount
+    if (q.lastAnsweredAt !== null && (entry.lastAnsweredAt === null || q.lastAnsweredAt > entry.lastAnsweredAt)) {
+      entry.lastAnsweredAt = q.lastAnsweredAt
+    }
+    const cat = q.category || '未细分'
+    entry.cats.set(cat, (entry.cats.get(cat) ?? 0) + 1)
+    modMap.set(mod, entry)
+
+    if (q.year > 0) yearCounts.set(q.year, (yearCounts.get(q.year) ?? 0) + 1)
+    if (q.region) regionCounts.set(q.region, (regionCounts.get(q.region) ?? 0) + 1)
+    for (const t of q.tags) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1)
+  }
+
+  const byModule: ShenlunStarredModuleStat[] = [...modMap.entries()]
+    .sort((a, b) => rankModule(a[0]) - rankModule(b[0]) || a[0].localeCompare(b[0], 'zh'))
+    .map(([module, e]) => ({
+      module,
+      count: e.count,
+      attempts: e.attempts,
+      lastAnsweredAt: e.lastAnsweredAt,
+      categories: [...e.cats.entries()]
+        .map(([category, count]) => ({ category, count }))
+        .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category, 'zh')),
+    }))
+
+  const filtered = enriched.filter((q) => {
+    if (filter.modules?.length && !filter.modules.includes(q.module)) return false
+    if (filter.categories?.length && !filter.categories.includes(q.category)) return false
+    if (filter.years?.length && !filter.years.includes(q.year)) return false
+    if (filter.regions?.length && !filter.regions.includes(q.region)) return false
+    if (filter.tags?.length && !filter.tags.some((t) => q.tags.includes(t))) return false
+    return true
+  })
+
+  return {
+    totalAll: enriched.length,
+    total: filtered.length,
+    byModule,
+    questions: filtered,
+    facets: {
+      years: [...yearCounts.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => b.value - a.value),
+      regions: [...regionCounts.entries()]
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, 'zh')),
+      tags: [...tagCounts.entries()]
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, 'zh')),
+    },
+  }
 }
 
 export function getShenlunQuestionDetail(bank: Bank, db: DatabaseSync, qid: string): ShenlunQuestionDetail | null {

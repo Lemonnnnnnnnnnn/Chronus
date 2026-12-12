@@ -42,7 +42,7 @@ import {
 import { computeStats } from './stats'
 import { applyLines, pendingLines } from './sync/records'
 import { allTags, setTags } from './tags'
-import type { ShenlunGradeResponse } from '../shared/types'
+import type { ShenlunGradeResponse, ShenlunStarredPage } from '../shared/types'
 
 /** 在临时目录构造一个极小的申论只读题库（仅自编占位文本） */
 function buildTempShenlunBank(dir: string): string {
@@ -506,6 +506,75 @@ test('申论 AI 批改接口：缓存、修改准则后重算、无参考答案�
       }),
     })
     assert.equal(annRes.status, 201)
+  } finally {
+    chronus.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+})
+
+test('申论收藏列表接口 GET /api/shenlun/starred：五大题型汇总统计卡、侧栏筛选与行测隔离', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'chronus-sl-star-'))
+  mkdirSync(path.join(dir, 'bank', 'shenlun'), { recursive: true })
+  buildTempShenlunBank(dir)
+
+  const chronus = createApp({
+    dataDir: dir,
+    version: '0.2.2-test',
+    secrets: memorySecrets(),
+    autoSync: false,
+  })
+  try {
+    const req = (url: string, init?: RequestInit) =>
+      chronus.app.request(url, { ...init, headers: { host: '127.0.0.1:8788', 'content-type': 'application/json', ...(init?.headers ?? {}) } })
+
+    // 收藏两道申论题 + 写入一条行测收藏（验证隔离）
+    setBookMark(chronus.db, 'slq:p1:1', 'shenlun', { starred: true }, 1000)
+    setBookMark(chronus.db, 'slq:p1:3', 'shenlun', { starred: true }, 1100)
+    setBookMark(chronus.db, 'xc-only-1', 'xingce', { starred: true }, 1200)
+
+    // 给申论题打标签并提交一次作答，验证统计卡里的作答次数与最近作答时间
+    setTags(chronus.db, 'slq:p1:1', 'shenlun', '归纳概括', ['高频', '基层'], 1300)
+    setTags(chronus.db, 'slq:p1:3', 'shenlun', '文章写作', ['立意'], 1400)
+    const subRes = await req('/api/shenlun/attempts', {
+      method: 'POST',
+      body: JSON.stringify({ qid: 'slq:p1:1', answerText: '便民驿站提升服务质量。', timeMs: 30_000 }),
+    })
+    assert.equal(subRes.status, 201)
+
+    // 全量申论收藏
+    const allRes = await req('/api/shenlun/starred')
+    assert.equal(allRes.status, 200)
+    const all = (await allRes.json()) as ShenlunStarredPage
+    assert.equal(all.totalAll, 2)
+    assert.equal(all.total, 2)
+    // 不含行测收藏题
+    assert.ok(all.questions.every((q) => q.qid.startsWith('slq:')))
+    // 按五大题型顺序排：归纳概括在前，文章写作在后
+    assert.deepEqual(
+      all.byModule.map((m) => [m.module, m.count, m.attempts]),
+      [
+        ['归纳概括', 1, 1],
+        ['文章写作', 1, 0],
+      ],
+    )
+    assert.ok(all.byModule[0]!.lastAnsweredAt !== null)
+    assert.equal(all.byModule[1]!.lastAnsweredAt, null)
+    assert.deepEqual(all.facets.years, [{ value: 2025, count: 2 }])
+    assert.deepEqual(all.facets.regions, [{ value: '示例省', count: 2 }])
+    assert.equal(all.facets.tags.length, 3)
+
+    // 按题型与标签筛选，totalAll 与 byModule 保持全量，questions 收窄
+    const filteredRes = await req('/api/shenlun/starred?modules=%E5%BD%92%E7%BA%B3%E6%A6%82%E6%8B%AC&tags=%E5%9F%BA%E5%B1%82')
+    assert.equal(filteredRes.status, 200)
+    const filtered = (await filteredRes.json()) as ShenlunStarredPage
+    assert.equal(filtered.totalAll, 2)
+    assert.equal(filtered.total, 1)
+    assert.equal(filtered.questions[0]!.qid, 'slq:p1:1')
+    assert.equal(filtered.byModule.length, 2)
+
+    // 行测 /api/book 绝不混入申论收藏
+    const xcBook = (await (await req('/api/book')).json()) as { questions: { qid: string }[] }
+    assert.deepEqual(xcBook.questions.map((q) => q.qid), ['xc-only-1'])
   } finally {
     chronus.close()
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })

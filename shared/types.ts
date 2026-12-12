@@ -834,3 +834,32 @@ export interface ShenlunStats {
   avgScoreRate: number | null
   byModule: ShenlunStatsModule[]
 }
+
+/** 申论收藏页第一层统计卡：按五大题型汇总的收藏题数、作答次数与最近作答时间 */
+export interface ShenlunStarredCategoryStat {
+  category: string
+  count: number
+}
+
+export interface ShenlunStarredModuleStat {
+  module: string
+  count: number
+  attempts: number
+  lastAnsweredAt: number | null
+  categories: ShenlunStarredCategoryStat[]
+}
+
+export interface ShenlunStarredPage {
+  /** 全部收藏题数（不受当前筛选收窄） */
+  totalAll: number
+  /** 当前筛选条件下的收藏题数 */
+  total: number
+  byModule: ShenlunStarredModuleStat[]
+  questions: ShenlunQuestionSummary[]
+  /** 全部收藏题里出现过的筛选选项（不随筛选收窄，便于切换） */
+  facets: {
+    years: BankFacet<number>[]
+    regions: BankFacet<string>[]
+    tags: BankFacet<string>[]
+  }
+}

@@ -32,6 +32,7 @@ import {
   listShenlunAttempts,
   listShenlunPapers,
   listShenlunQuestions,
+  listShenlunStarred,
   listStudyMaterials,
   renameMaterialCategory,
   saveShenlunGradeToAttempt,
@@ -74,6 +75,14 @@ const QuestionListQuery = z.object({
   q: z.string().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).default(0),
+})
+
+const StarredListQuery = z.object({
+  modules: z.array(z.string()).optional(),
+  categories: z.array(z.string()).optional(),
+  years: z.array(z.coerce.number().int()).optional(),
+  regions: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
 })
 
 const RefAnswerCreate = z.object({
@@ -343,6 +352,22 @@ export function registerShenlun(api: Hono, deps: ApiDeps): void {
     if (!bank?.ready) return c.json({ error: 'bank_not_ready', subject: 'shenlun' }, 503)
     const detail = getShenlunQuestionDetail(bank, deps.db, c.req.param('qid'))
     return detail ? c.json(detail) : c.json({ error: 'not_found' }, 404)
+  })
+
+  api.get('/shenlun/starred', (c) => {
+    const bank = deps.banks.shenlun
+    if (!bank?.ready) {
+      return c.json({ totalAll: 0, total: 0, byModule: [], questions: [], facets: { years: [], regions: [], tags: [] } })
+    }
+    const parsed = StarredListQuery.safeParse({
+      modules: c.req.queries('modules'),
+      categories: c.req.queries('categories'),
+      years: c.req.queries('years'),
+      regions: c.req.queries('regions'),
+      tags: c.req.queries('tags'),
+    })
+    if (!parsed.success) return c.json({ error: 'invalid_query', details: parsed.error.issues }, 400)
+    return c.json(listShenlunStarred(bank, deps.db, parsed.data))
   })
 
   // ---------- 2. 单题补充参考答案 ----------
