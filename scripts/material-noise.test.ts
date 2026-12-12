@@ -146,3 +146,48 @@ test('锚点提取：人名、机构名（含去首字变体）、书名号', ()
 test('plainText 折叠不换行空格，供空位检测', () => {
   assert.equal(plainText('<p>指的是\u00a0\u00a0\u00a0\u00a0。</p>'), '指的是    。')
 })
+
+test('自含题摘除：题干自带完整文段且与材料无关，小组也摘', () => {
+  const m = `<p>${'辰'.repeat(300)}</p>`
+  // 片段阅读：内联文段 + 设问；材料是另一篇文章，零重合
+  const q = synth('<p>春天到了，公园里的花都开了。孩子们在草地上奔跑嬉戏。这段话的主要含义是：</p>', '', '<p>选项甲</p>', m)
+  assert.equal(decideMaterial({ ...q, module: '言语理解与表达', groupSize: 2 }).reason, '自含题摘除')
+  // 同样的题挂在大组里（原「言语短题干保留」区）也摘
+  assert.equal(decideMaterial({ ...q, module: '言语理解与表达', groupSize: NOISE_GROUP_MIN + 7 }).keep, false)
+  // 常识/数量的内联长题干散题同样摘
+  assert.equal(decideMaterial({ ...q, module: '常识判断', groupSize: 3 }).keep, false)
+})
+
+test('自含题摘除的保留例外：重合、依赖词、专名、设问短题干', () => {
+  const m = '<p>某市为治理交通拥堵出台了限行方案，研究中心主任王某介绍了政策评估过程。</p>'
+  // 真读者：题干引用材料原文（四字窗口重合），自含判定被重合拦住，走言语分支保留
+  assert.equal(
+    decideMaterial({ ...synth('<p>某市治理交通拥堵的方案依据是：</p>', '', '', m), module: '言语理解与表达', groupSize: NOISE_GROUP_MIN }).keep,
+    true,
+  )
+  // 常识真读者：题干说「案例中」 → 依赖词保留
+  assert.equal(
+    decideMaterial(synth('<p>案例中某市治理交通拥堵的做法属于哪类政策？</p>', '', '', m)).keep,
+    true,
+  )
+  // 题干含依赖说法：文意/材料中 → 保留
+  assert.equal(
+    decideMaterial(synth('<p>春天到了，公园里的花都开了。这段文字意在说明：</p>', '', '', m)).keep,
+    true,
+  )
+  // 选项出现材料专名 → 保留
+  assert.equal(
+    decideMaterial(synth('<p>春天到了，公园里的花都开了。上述做法的主要推动者是：</p>', '', '<p>研究中心主任王某</p>', m)).keep,
+    true,
+  )
+  // 短设问（文段在材料里的真文章阅读）不触发自含判定，走原有分支
+  assert.equal(
+    decideMaterial({ ...synth('<p>文中第三段运用的说明方法是：</p>', '', '', `<p>${'巳'.repeat(300)}</p>`), module: '言语理解与表达', groupSize: NOISE_GROUP_MIN }).keep,
+    true,
+  )
+  // 资料分析带内联长题干也不动
+  assert.equal(
+    decideMaterial({ ...synth('<p>春天到了，公园里的花都开了。孩子们在草地上奔跑嬉戏。这段话的主要含义是：</p>', '', '', m), module: '资料分析', groupSize: 1 }).reason,
+    '资料分析不动',
+  )
+})

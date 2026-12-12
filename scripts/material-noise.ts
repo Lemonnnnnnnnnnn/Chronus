@@ -7,6 +7,11 @@
  * 常见。据此做判定，导入（import-xingce）和审计（audit-material-noise）共用：
  *
  *   - 组门槛：只有材料组 >= NOISE_GROUP_MIN 题才介入，小组一律不动。
+ *   - 自含题摘除：题干自带完整文段（内联句号）、与材料零实体重合、题干无
+ *     依赖说法、选项无材料专名的，无论组大小都摘——源库常把同卷另一篇
+ *     文章/案例错挂到独立散题上（2025-12 上海/江苏多卷逐题审计验证），
+ *     小组门槛管不到这类散题。解析里的依赖词不查：真题库 17 例全是误报
+ *     （「材料可知/文段」指题干自己的文字，「上图」指解析配图）。
  *   - 言语：材料是一篇完整文章，组内混着「真读文章的题」和自带文段的胶水题。
  *     真读者的题干必然短（文段在材料里）、无填空空位；长题干是内联文段的
  *     片段阅读、带空是逻辑填空，两者都自含，材料是多余的。
@@ -106,6 +111,16 @@ export function isNoiseGroup(module: string, groupSize: number): boolean {
 }
 
 /**
+ * 题干内联了一段可独立阅读的文段：去掉结尾设问句后仍有句号、且剩余部分
+ * 足够长。真文章阅读的设问不含句内句号（文段在材料里），内联句号的题干
+ * 说明文段就在题干里，材料多半是错挂的另一篇文章。
+ */
+export function hasInlinePassage(stemPlain: string): boolean {
+  const body = stemPlain.replace(/。[^。]*$/, '')
+  return (body.match(/。/g) ?? []).length >= 1 && body.length >= 15
+}
+
+/**
  * 非资料分析的题但读的是资料型材料（题干引资料/表格字样，或与材料实体重合）
  * ——源库对选调/事业单位卷不按行测五大模块分节，分类按题型格式猜的，
  * 数据题常被标成言语（题干带空位→「逻辑填空」）或数量。这类应改标为
@@ -153,6 +168,7 @@ export type MaterialKeepReason =
   | '资料分析不动'
   | '组不大不动'
   | '人工审计保留'
+  | '自含题摘除'
   | '言语短题干保留'
   | '资料组无关联摘除'
   | '有依赖说法'
@@ -176,10 +192,22 @@ export interface MaterialKeepInput {
 export function decideMaterial(input: MaterialKeepInput): { keep: boolean; reason: MaterialKeepReason } {
   const { module, groupSize, qid } = input
   if (module === '资料分析') return { keep: true, reason: '资料分析不动' }
-  if (!isNoiseGroup(module, groupSize)) return { keep: true, reason: '组不大不动' }
   if (AUDIT_KEEP_QIDS.has(qid)) return { keep: true, reason: '人工审计保留' }
 
   const stem = plainText(input.stemHtml)
+  // 自含题摘除先于组门槛：错挂材料的散题挂在 1-8 题的小组里（正常案例组
+  // 的区间），组门槛够不到；任一信号存疑就不摘，落回原有分支 fail-safe。
+  if (hasInlinePassage(stem) && !MATERIAL_DEPENDS.test(stem)) {
+    const material = plainText(input.materialHtml)
+    const stemAndOptions = stem + plainText(input.optionsHtml)
+    if (
+      !stemMentionsMaterial(stemAndOptions, material) &&
+      !materialAnchors(input.materialHtml).some((a) => stemAndOptions.includes(a))
+    ) {
+      return { keep: false, reason: '自含题摘除' }
+    }
+  }
+  if (!isNoiseGroup(module, groupSize)) return { keep: true, reason: '组不大不动' }
   if (module === '言语理解与表达') {
     const ref = PASSAGE_WORDS.test(stem)
     const material = plainText(input.materialHtml)
