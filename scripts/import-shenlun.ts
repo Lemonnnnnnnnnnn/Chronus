@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { dietDir } from './image-diet'
 import { parseShenlunPaper, SHENLUN_MODULES, type ShenlunModule } from './shenlun-parser'
 
 /**
@@ -12,7 +13,8 @@ import { parseShenlunPaper, SHENLUN_MODULES, type ShenlunModule } from './shenlu
  *
  * 输出：
  *   <out>/shenlun.db      —— 运行时只读题库（兼容 server/bank.ts 与 scripts/publish-bank.ts）
- *   <out>/img/*           —— 材料统计图表与答案逻辑思维导图（按内容 SHA-256 命名去重；--skip-images 可跳过）
+ *   <out>/img/*           —— 材料统计图表与答案逻辑思维导图（按内容 SHA-256 命名去重；--skip-images 可跳过；
+ *                             落盘前统一瘦身，见 image-diet.ts）
  *   <out>/manifest.json   —— 版本与校验值
  *   <out>/report.json     —— 纯统计校验报告（不含任何真题正文）
  */
@@ -160,7 +162,7 @@ const SCHEMA = `
   CREATE INDEX question_materials_mid ON question_materials (material_id);
 `
 
-function main(): void {
+async function main(): Promise<void> {
   const args = parseArgs()
   const started = Date.now()
   if (!existsSync(args.src)) {
@@ -297,7 +299,10 @@ function main(): void {
 
     const dbBytes = statSync(outFile).size
     const dbSha256 = createHash('sha256').update(readFileSync(outFile)).digest('hex')
-    const imgStats = images.stats()
+    // 图片统一瘦身（PNG 调色板量化 / JPEG mozjpeg 重编码），manifest 记压缩后的体积；
+    // 与 patch-shenlun-images 就地修补共用同一套规则，重导入与修补结果一致
+    const diet = await dietDir(imgDir, { write: true })
+    const imgStats = { ...images.stats(), bytes: diet.bytesAfter }
 
     const manifest = {
       subject: 'shenlun',
@@ -361,4 +366,7 @@ function main(): void {
   }
 }
 
-main()
+main().catch((err: unknown) => {
+  console.error(err)
+  process.exit(1)
+})
