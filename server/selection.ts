@@ -7,15 +7,15 @@ import { HIDDEN_QTYPES, type SessionMode } from '../shared/types'
  *   - 默认练习池是固定的：没做过的题，加上收藏、错题本和「蒙对」里的题（做对过也会再出，这是重做的本意）。
  *     做过又哪边都不在的题不再出；标了「不再练习」的题怎么都不出。
  *   - source = 'wrong' / 'starred' 时只出对应集合里的题（错题本、收藏页里按模块、大类重做）
- *   - 材料成组是资料分析的专属玩法：只有资料分析的题按 material_id 归成单元（>= MIN_GROUP 才算组），
- *     其他模块哪怕带 material_id 也一题一单元
+ *   - 材料成组不分模块：同一材料的池内题 >= MIN_GROUP 就归成一个单元，整组进出、不拆开；
+ *     池内不足 MIN_GROUP 的材料题按散题处理
  *   - 定向资料分析（scope.modules 非空且全为资料分析，如首页单选模块、错题本/收藏按块重做）
  *     才启用组优先逻辑：组优先装（优先找题数之和恰好凑满题量的组合，凑不出再装到最接近），
  *     剩下的空位最后才用散题补，同一层里散题排在所有组的后面；选多组时按地区轮转，
  *     避免「能混却全同地区」（材料组横跨多地区时取主体地区）
- *   - 其他范围（混合练习、定向其他模块）：所有单元随机抽、按题量贪心装满——资料分析组
- *     仍是单元、组内保持连续，但不优先、不凑满、不轮转地区、散题不垫底，抽到什么是什么，
- *     各模块比例大致随池子构成
+ *   - 其他范围（混合练习、定向其他模块）：所有单元随机抽、按题量贪心装满——材料组
+ *     抽到就整组进（「随机到组题则做组题」），但不优先、不凑满、不轮转地区、散题不垫底，
+ *     抽到什么是什么，各模块比例大致随池子构成
  *   - 没做过的先装；装不满才用收藏/错题里做过的
  */
 export interface PickParams extends ScopeParams {
@@ -81,7 +81,7 @@ export interface Unit {
 /** 同一份材料至少有几道题才算「一组」；零散带材料的题按单题处理 */
 export const MIN_GROUP = 3
 
-/** 材料成组的专属模块：只有资料分析的题按 material_id 归成单元，其他模块一题一单元 */
+/** 组优先装题只属于定向资料分析；其他范围里材料组与散题一起随机抽，不被优待 */
 const GROUP_MODULE = '资料分析'
 
 const isGroup = (u: Unit) => u.qids.length >= MIN_GROUP
@@ -226,8 +226,9 @@ function fillTier(tier: Unit[], need: number): Unit[] {
 
 /**
  * 其他范围（混合练习、定向其他模块）的一层装题：所有单元随机抽、按题量贪心装满。
- * 资料分析组仍是一个单元、不拆开，但不优先、不凑满、不轮转地区——抽到什么是什么，
- * 各模块比例大致随池子构成。返回顺序就是抽取顺序（呈现顺序），散题可以穿插在组间。
+ * 材料组（任何模块）抽到就整组进、不拆开，但不优先、不凑满、不轮转地区——
+ * 「随机到组题则做组题」；装不下整组的组整组跳过，题量不超。返回顺序就是抽取顺序
+ * （呈现顺序），散题可以穿插在组间。
  */
 function fillMixed(tier: Unit[], need: number): Unit[] {
   const picked: Unit[] = []
@@ -292,7 +293,7 @@ export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<
  * 练习池里的题归成的单元，由先出到后出排成几层：
  *   默认练习池：[没做过的]，[做过的、但还在习题本或蒙对里的]
  *   source = 'book'：[习题本里的全部]
- * 只有资料分析的题按材料归成单元（>= MIN_GROUP），其他模块一题一单元。
+ * 所有模块的题都按材料归成单元（>= MIN_GROUP）；池内不足 MIN_GROUP 的材料题按散题处理。
  */
 function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[][] {
   const { sql, args } = scopeWhere(p)
@@ -314,18 +315,18 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
     return true
   }
 
-  // 资料分析的题按材料归桶；其余模块（哪怕带 material_id）和零散题一题一单元。
+  // 所有模块的题都按材料归桶；没带 material_id 的题一题一单元。
   // 顺带记住每道题的地区，主体地区用于定向资料分析时选多组打散
   const regionOf = new Map<string, string>()
-  const ziliaoByMaterial = new Map<string, string[]>()
+  const byMaterial = new Map<string, string[]>()
   const standalone: string[] = []
   for (const c of all) {
     if (!inPool(c.qid)) continue
     regionOf.set(c.qid, c.region ?? '')
-    if (c.module === GROUP_MODULE && c.materialId != null) {
-      const list = ziliaoByMaterial.get(c.materialId)
+    if (c.materialId != null) {
+      const list = byMaterial.get(c.materialId)
       if (list) list.push(c.qid)
-      else ziliaoByMaterial.set(c.materialId, [c.qid])
+      else byMaterial.set(c.materialId, [c.qid])
     } else {
       standalone.push(c.qid)
     }
@@ -355,7 +356,7 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
     review: qids.some((q) => status.book.has(q) || status.guessed.has(q)),
   })
   const units: Unit[] = []
-  for (const [, qids] of ziliaoByMaterial) {
+  for (const [, qids] of byMaterial) {
     if (qids.length >= MIN_GROUP) units.push(unit(qids, mainRegion(qids)))
     else for (const qid of qids) units.push(unit([qid], regionOf.get(qid) ?? ''))
   }
@@ -370,7 +371,7 @@ export function pickQuestions(src: PickSource, status: QuestionStatus, params: P
 
   // 组优先逻辑（组优先装、精确凑满、地区轮转、散题垫底）只在定向资料分析时启用：
   // scope.modules 非空且全为资料分析。其他范围混合随机抽（fillMixed），
-  // 资料分析组仍不拆开但不优先
+  // 材料组抽到就整组进但不优先
   const targeted =
     params.modules !== undefined && params.modules.length > 0 && params.modules.every((m) => m === GROUP_MODULE)
 

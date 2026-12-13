@@ -5,7 +5,7 @@ import { pickPaperQuestions, pickQuestions, poolSize, type QuestionStatus } from
 
 // 用一个很小的假题库检验组卷规则：
 //   材料组 M1：g1 g2 g3 g4 g5（资料分析，试卷题号 3 1 2 5 4）
-//   M2：h1 h2 h3（判断推理，带 material_id 但不成组——材料成组只属于资料分析）
+//   材料组 M2：h1 h2 h3（判断推理——成组不分模块，只是没有卷面记录、组内按 id 排）
 //   散题：s1 s2 s3（数量关系）、z1（资料分析，单独一道）、b1（broken）
 function fixture() {
   const db = new DatabaseSync(':memory:')
@@ -45,30 +45,30 @@ const status = (seen: string[], book: string[] = [], retired: string[] = [], gue
 }
 const ALL = ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3', 'z1', 's1', 's2', 's3']
 
-test('混合练习：资料分析组仍完整连续、保持卷面顺序，其他模块散题可穿插', () => {
+test('混合练习：材料组完整连续、保持卷面顺序，散题可穿插在组间', () => {
   const src = fixture()
-  // 全模块混合池：M1 仍是单元但不优先，抽到什么是什么；题量给足时全体出、组不拆开
+  // 全模块混合池：组是单元但不优先，抽到什么是什么；题量给足时全体出、组不拆开
   const full = pickQuestions(src, none(), { ...base, count: 20 })
   assert.equal(full.length, 12)
   assert.deepEqual(full.filter((q) => groupOf(q) === 'M1'), ['g3', 'g1', 'g2', 'g5', 'g4'])
-  // 判断推理的 h 题不再成组：多次运行里应出现被打散、排到组前面的情形
-  let hScattered = false
+  // 成组不分模块：判断推理的 h 组也要整组连续；散题仍可排在组前面（组不优先）
   let singleFirst = false
   for (let run = 0; run < 20; run++) {
     const picked = pickQuestions(src, none(), { ...base, count: 20 })
     const hPos = picked.map((q, i) => [q, i] as const).filter(([q]) => groupOf(q) === 'M2').map(([, i]) => i)
     const sorted = [...hPos].sort((a, b) => a - b)
-    if (!sorted.every((v, k) => v - sorted[0]! === k)) hScattered = true
+    assert.ok(sorted.every((v, k) => v - sorted[0]! === k), `h 组被拆开：${picked.join(',')}`)
     if (picked.findIndex((q) => groupOf(q) === 'M1') > 0) singleFirst = true
   }
-  assert.ok(hScattered, '20 次里应出现判断推理材料题被打散的情形（不再成组）')
-  assert.ok(singleFirst, '20 次里应出现散题排在资料分析组前面的情形（组不优先）')
+  assert.ok(singleFirst, '20 次里应出现散题排在材料组前面的情形（组不优先）')
   // count=10：组要么整组在场要么不在，题量不超
   for (let run = 0; run < 20; run++) {
     const picked = pickQuestions(src, none(), { ...base, count: 10 })
-    assert.ok(picked.length >= 6 && picked.length <= 10, `题量异常：${picked.length}`)
+    assert.ok(picked.length >= 7 && picked.length <= 10, `题量异常：${picked.length}`)
     const m1 = picked.filter((q) => groupOf(q) === 'M1').length
     assert.ok(m1 === 0 || m1 === 5, `M1 被拆开（${m1} 题）`)
+    const m2 = picked.filter((q) => groupOf(q) === 'M2').length
+    assert.ok(m2 === 0 || m2 === 3, `M2 被拆开（${m2} 题）`)
     if (m1 === 5) {
       assert.deepEqual(picked.filter((q) => groupOf(q) === 'M1'), ['g3', 'g1', 'g2', 'g5', 'g4'])
     }
@@ -79,12 +79,15 @@ test('混合练习：资料分析组仍完整连续、保持卷面顺序，其�
 
 test('放不下的组整组跳过，题量不会超，也不拆组', () => {
   const src = fixture()
-  // 只要 6 题：M1（5 题）要么整组要么不出；判断推理的 h 题现在是散题，正常补位
+  // 只要 6 题：组要么整组要么不出，散题正常补位；
+  // 4 道散题先被抽光时两个组都装不下，宁少不超（只出 4 题）
   for (let run = 0; run < 20; run++) {
     const picked = pickQuestions(src, none(), { ...base, count: 6 })
-    assert.equal(picked.length, 6)
+    assert.ok(picked.length === 4 || picked.length === 6, `题量异常：${picked.length}`)
     const m1 = picked.filter((q) => groupOf(q) === 'M1').length
     assert.ok(m1 === 0 || m1 === 5, `M1 被拆开（${m1} 题）`)
+    const m2 = picked.filter((q) => groupOf(q) === 'M2').length
+    assert.ok(m2 === 0 || m2 === 3, `M2 被拆开（${m2} 题）`)
     assert.ok(!picked.includes('b1'))
   }
   src.db.close()
@@ -100,20 +103,21 @@ test('只出资料分析、题量小于一组时，宁少不拆', () => {
 
 test('没做过的先出；做过的题只有还在习题本里的才会再出', () => {
   const src = fixture()
-  // 做过的散题不在习题本里：没做过的只有判断推理散题和资料分析组，
-  // 3 个位置装不下组，全从没做过的散题里出
+  // 做过的散题不在习题本里：没做过的只剩两个材料组。3 个位置正好装下判断推理的整组，
+  // 资料分析的 5 题组装不下也不拆
   const picked = pickQuestions(src, status(['s1', 's2', 's3', 'z1']), { ...base, count: 3 })
-  assert.equal(picked.length, 3)
-  assert.ok(!picked.some((q) => ['s1', 's2', 's3', 'z1'].includes(q)))
-  assert.ok(picked.every((q) => groupOf(q) === 'M2'), `应全是没做过的判断推理散题：${picked.join(',')}`)
+  assert.deepEqual([...picked].sort(), ['h1', 'h2', 'h3'])
+
+  // 2 个位置装不下任何整组：宁少不拆、一道不出
+  assert.deepEqual(pickQuestions(src, status(['s1', 's2', 's3', 'z1']), { ...base, count: 2 }), [])
 
   // 习题本里的题会再出：没做过的单元装不进剩下的位置时，用它补
   const review = pickQuestions(src, status(['s1', 's2', 's3', 'z1', 'h1', 'h2', 'h3'], ['s2']), { ...base, count: 1 })
   assert.deepEqual(review, ['s2'])
 
-  // 没做过的够用时，不出习题本里做过的：3 题全是没做过的判断推理散题
-  const enough = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], ['s2']), { ...base, count: 3 })
-  assert.deepEqual([...enough].sort(), ['h1', 'h2', 'h3'])
+  // 没做过的够用时（8 题装下两个整组），不出习题本里做过的 s2
+  const enough = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], ['s2']), { ...base, count: 8 })
+  assert.deepEqual([...enough].sort(), ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3'])
   src.db.close()
 })
 
@@ -138,8 +142,9 @@ test('蒙对的题留在练习池里：做过又不在习题本，标了蒙对�
     [...pickQuestions(src, status(ALL, [], [], ['g2']), { ...base, count: 50 })].sort(),
     ['g1', 'g2', 'g3', 'g4', 'g5'],
   )
-  // 没做过的够用时，蒙对的排在后面不出
-  assert.deepEqual(pickQuestions(src, status(['s1', 's2', 's3', 'z1'], [], [], ['s2']), { ...base, count: 3 }).sort(), ['h1', 'h2', 'h3'])
+  // 没做过的够用时（8 题装下两个整组），蒙对的排在后面不出
+  const guessedBehind = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], [], [], ['s2']), { ...base, count: 8 })
+  assert.deepEqual([...guessedBehind].sort(), ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3'])
   src.db.close()
 })
 
@@ -174,9 +179,9 @@ test('按模块重做（source = wrong / starred）：只出对应集合里的�
   assert.deepEqual([...wrongPick].sort(), ['g1', 'g2', 'h1', 's1'])
   // h1 h2 h3 原是一组，错题本里只有 h1：按单题出
   assert.ok(!wrongPick.includes('h2'))
-  // 判断推理的整组错题也不再成组：三道都在错题本里也是三道散题
+  // 判断推理的整组错题现在也成组：三道都在错题本里就按组出（无卷面记录，按 id 排）
   const wrongH = pickQuestions(src, status([], ['h1', 'h2', 'h3']), { ...base, count: 50, source: 'wrong' })
-  assert.deepEqual([...wrongH].sort(), ['h1', 'h2', 'h3'])
+  assert.deepEqual(wrongH, ['h1', 'h2', 'h3'])
   // 资料分析的整组错题仍成组：定向资料分析重做时按组出
   const wrongG = pickQuestions(src, status([], ['g1', 'g2', 'g3']), {
     ...base,
@@ -205,7 +210,7 @@ test('练习池的大小：没做过的几题、收藏/错题里做过的几题'
   assert.deepEqual(poolSize(src, none(), {}), { fresh: 12, review: 0 })
   assert.deepEqual(poolSize(src, status(ALL), {}), { fresh: 0, review: 0 })
   assert.deepEqual(poolSize(src, status(ALL, ['s2', 'g3']), {}), { fresh: 0, review: 6 })
-  // g3 在错题本里 → M1 整组（5 题）算在内，s2 是 1 题
+  // g3 在错题本里 → M1 整组（5 题）算在内；M2（3 题）整组没做过也是 fresh；s2 是 1 题
   assert.deepEqual(poolSize(src, status(['s1', 's2', 's3'], ['s2'], ['z1']), {}), { fresh: 8, review: 1 })
   assert.deepEqual(poolSize(src, status([], ['z1', 's1']), { source: 'wrong' }), { fresh: 2, review: 0 })
   src.db.close()
@@ -225,7 +230,8 @@ test('年份和地区按试卷出现记录筛选', () => {
 test('按大类收窄', () => {
   const src = fixture()
   const picked = pickQuestions(src, none(), { ...base, count: 20, categories: ['逻辑判断'] })
-  assert.deepEqual([...picked].sort(), ['h1', 'h2', 'h3'])
+  // 池内同一材料的 3 题仍成组（无卷面记录，按 id 排）
+  assert.deepEqual(picked, ['h1', 'h2', 'h3'])
   src.db.close()
 })
 
@@ -461,25 +467,25 @@ test('材料组跨多地区时取主体地区：多数题所在地区决定打�
   src.db.close()
 })
 
-test('定向政治理论：材料不成组，全部按散题随机抽', () => {
+test('定向政治理论：材料组抽到就整组进，但不优先、不凑满', () => {
   const src = bareFixture()
-  // 政治理论两个材料（沪/京各 5 题）；定向该模块时不再成组，全部当散题随机抽
+  // 政治理论两个材料（沪/京各 5 题）；定向该模块时组仍是单元：抽到就整组进，随机先后
   src.put(['p1', 'p2', 'p3', 'p4', 'p5'], 'P1', '政治理论', '时政', '上海')
   src.put(['p6', 'p7', 'p8', 'p9', 'p10'], 'P2', '政治理论', '时政', '北京')
-  let separated = 0
   for (let run = 0; run < 20; run++) {
     const picked = pickQuestions(src, none(), { ...base, count: 10, modules: ['政治理论'] })
     assert.equal(picked.length, 10)
     const idx = picked.map((q, i) => [q, i] as const)
     const sh = idx.filter(([q]) => Number(q.slice(1)) <= 5).map(([, i]) => i)
     const bj = idx.filter(([q]) => Number(q.slice(1)) > 5).map(([, i]) => i)
-    const contiguous = (arr: number[]) => {
+    for (const arr of [sh, bj]) {
       const s = [...arr].sort((a, b) => a - b)
-      return s.every((v, k) => v - s[0]! === k)
+      assert.ok(s.every((v, k) => v - s[0]! === k), `组被拆开：${picked.join(',')}`)
     }
-    if (!contiguous(sh) || !contiguous(bj)) separated++
   }
-  assert.ok(separated > 0, '20 次里应出现材料题被分散的情形（不再有组连续保证）')
+  // 题量装不下两个组时宁少不拆：8 题只出先抽到的那一个整组
+  const eight = pickQuestions(src, none(), { ...base, count: 8, modules: ['政治理论'] })
+  assert.equal(eight.length, 5)
   src.db.close()
 })
 
