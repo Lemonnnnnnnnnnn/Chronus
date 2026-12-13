@@ -7,6 +7,8 @@ import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
 import QuestionRow from '../components/QuestionRow'
 import GroupRow from '../components/GroupRow'
+import AnimatedNumber from '../components/AnimatedNumber'
+import { useFlipList } from '../hooks/useFlip'
 import { api } from '../lib/api'
 import {
   COUNTS,
@@ -25,7 +27,7 @@ import {
 } from '../lib/config'
 import { describeError } from '../lib/errors'
 import { ALL, facet, shown } from '../lib/filters'
-import { formatAgo, formatCount, formatPercent, limitText } from '../lib/format'
+import { formatAgo, formatCount, limitText } from '../lib/format'
 import { useHashPath } from '../lib/router'
 import { useStems } from '../lib/stems'
 import listStyles from '../components/QuestionList.module.css'
@@ -33,6 +35,10 @@ import styles from './HomeView.module.css'
 
 /** 首页列几条最近作答的题 */
 const RECENT = 3
+
+/** 滚动数字的格式化：中间值是浮点数，计数取整补千分位、百分比取整补 % */
+const fmtCount = (n: number) => formatCount(Math.round(n))
+const fmtPercent = (n: number) => `${Math.round(n)}%`
 
 /** 接口报的数：范围内一共几题，其中练习池里没做过的几题、习题本里做过的几题 */
 interface MatchInfo {
@@ -49,11 +55,72 @@ let cachedGroups: SessionPage | null = null
 // 范围→可出题数的缓存，按查询串存；换题库才清
 const matchCache = new Map<string, MatchInfo>()
 
+/** 题库清单的本地持久化：清单只在换题库时才变（version 变化），冷启动拿它直接渲染「出一组题」的表单，
+ *  接口只在后台校版本；首次安装、存不下（隐私模式 / 配额）时退化成等一次接口 */
+const BANK_KEY = 'chronus.bankInfo.xingce'
+
+function loadBankInfo(): BankInfo | null {
+  try {
+    const b = JSON.parse(localStorage.getItem(BANK_KEY) ?? 'null') as BankInfo | null
+    return b && typeof b.version === 'string' && Array.isArray(b.modules) ? b : null
+  } catch {
+    return null
+  }
+}
+
+function saveBankInfo(b: BankInfo): void {
+  try {
+    localStorage.setItem(BANK_KEY, JSON.stringify(b))
+  } catch {
+    // 存不下就算了，代价只是冷启动表单多等一次接口
+  }
+}
+
+function removeBankInfo(): void {
+  try {
+    localStorage.removeItem(BANK_KEY)
+  } catch {
+    // 同上
+  }
+}
+
+/** 上次拉到的做题概况：冷启动先摆出来，数字从上次的位置继续滚，不从 0 起跳。设备本地数据，不参与同步 */
+const OVERVIEW_KEY = 'chronus.overview'
+
+function loadOverview(): Overview | null {
+  try {
+    const o = JSON.parse(localStorage.getItem(OVERVIEW_KEY) ?? 'null') as Overview | null
+    return o && typeof o.today?.answered === 'number' && typeof o.total?.answered === 'number' ? o : null
+  } catch {
+    return null
+  }
+}
+
+function saveOverview(o: Overview): void {
+  try {
+    localStorage.setItem(OVERVIEW_KEY, JSON.stringify(o))
+  } catch {
+    // 存不下就算了，代价只是冷启动数字先归零再滚上来
+  }
+}
+
 export default function HomeView() {
   const [, navigate] = useHashPath()
-  const [bank, setBank] = useState<BankInfo | null>(cachedBank)
+  const [bank, setBank] = useState<BankInfo | null>(() => {
+    if (cachedBank) return cachedBank
+    // 冷启动：从本地水合上次用过的题库清单，表单首帧就能渲染；顺手同步进内存缓存，
+    // 同会话内重挂载不再重复解析
+    const b = loadBankInfo()
+    cachedBank = b
+    return b
+  })
   const [bankMissing, setBankMissing] = useState(false)
-  const [overview, setOverview] = useState<Overview | null>(cachedOverview)
+  const [overview, setOverview] = useState<Overview | null>(() => {
+    if (cachedOverview) return cachedOverview
+    const o = loadOverview()
+    cachedOverview = o
+    return o
+  })
   const [recent, setRecent] = useState<AttemptRecord[] | null>(cachedRecent)
   const [recentError, setRecentError] = useState<string | null>(null)
   const [groups, setGroups] = useState<SessionPage | null>(cachedGroups)
@@ -74,9 +141,11 @@ export default function HomeView() {
     api.get<{ banks: Record<string, BankInfo> }>('/api/bank').then(
       (r) => {
         const b = r.banks.xingce ?? null
-        // 换了题库，所有范围的计数都过期了
-        if (cachedBank && b && cachedBank.version !== b.version) matchCache.clear()
+        // 换了题库，所有范围的计数都过期了。对比对象是渲染中的 bank（冷启动时可能是本地水合的），不只是内存缓存
+        if (bankRef.current && b && bankRef.current.version !== b.version) matchCache.clear()
         cachedBank = b
+        if (b) saveBankInfo(b)
+        else removeBankInfo() // 题库被卸载，别留着清单下次又水合出过期表单
         setBank(b)
         setBankMissing(!b)
         setConfig((c) => pruneConfig(c, b))
@@ -100,6 +169,7 @@ export default function HomeView() {
     api.get<Overview>('/api/overview').then(
       (o) => {
         cachedOverview = o
+        saveOverview(o)
         setOverview(o)
       },
       () => {},
@@ -182,20 +252,28 @@ export default function HomeView() {
   const pool = match ? match.pool.fresh + match.pool.review : null
   const stems = useStems(recent?.map((a) => a.qid) ?? [])
 
+  // 未完成和最近题组两个列表的数据变了就 FLIP：从练习回来时缓存先摆出来，刷新的数据一到，
+  // 旧行像一块纸片同步下推，新题组在原位露出来——刚做完一组题回来最能看出这个效果。
+  // 最近答题不挂：两行高、一次可能进多条，推挤反而乱
+  const resumeListRef = useRef<HTMLUListElement | null>(null)
+  useFlipList(resumeListRef, active)
+  const groupListRef = useRef<HTMLUListElement | null>(null)
+  useFlipList(groupListRef, groups)
+
   let readout: ReactNode
   if (bankMissing) readout = '题库还没装好'
-  else if (pool === null) readout = '正在数范围内的题…'
+  else if (pool === null) readout = <span className={styles.loading}>正在数范围内的题…</span>
   else if (pool === 0)
     readout = <span className={styles.readoutBad}>这个范围里的题都出完了：做过的题只有留在收藏、错题本里的才会再出</span>
   else
     readout = (
       <>
-        <b className="num">{formatCount(match?.count ?? 0)}</b> 题在范围内
+        <b className="num"><AnimatedNumber value={match?.count ?? 0} format={fmtCount} /></b> 题在范围内
         {pool < (match?.count ?? 0) && (
           <>
             <span className={styles.readoutDot}>·</span>
             <span className={pool < config.count ? styles.readoutWarn : undefined}>
-              还能出 <b className="num">{formatCount(pool)}</b> 题
+              还能出 <b className="num"><AnimatedNumber value={pool} format={fmtCount} /></b> 题
             </span>
           </>
         )}
@@ -217,14 +295,19 @@ export default function HomeView() {
           <div>
             <p className="label">今天</p>
             <p className={styles.todayLine}>
-              <span className={`${styles.todayNum} num`}>{today?.answered ?? 0}</span>
+              <span className={`${styles.todayNum} num`}>
+                <AnimatedNumber value={today?.answered ?? 0} format={fmtCount} />
+              </span>
               <span className={styles.todayText}>
                 题已答
                 {today && today.answered > 0 && (
                   <>
                     {' '}
-                    · 答对 <b className="num">{today.correct}</b>（
-                    <span className="num">{formatPercent(today.correct, today.answered)}</span>）
+                    · 答对 <b className="num"><AnimatedNumber value={today.correct} format={fmtCount} /></b>（
+                    <span className="num">
+                      <AnimatedNumber value={Math.round((today.correct / today.answered) * 100)} format={fmtPercent} />
+                    </span>
+                    ）
                   </>
                 )}
               </span>
@@ -234,12 +317,25 @@ export default function HomeView() {
             <div>
               <dt>累计</dt>
               <dd className="num">
-                {total ? `${formatCount(total.answered)} 题 · ${formatPercent(total.correct, total.answered)}` : '…'}
+                {total ? (
+                  <>
+                    <AnimatedNumber value={total.answered} format={fmtCount} /> 题 ·{' '}
+                    {total.answered ? (
+                      <AnimatedNumber value={Math.round((total.correct / total.answered) * 100)} format={fmtPercent} />
+                    ) : (
+                      '—'
+                    )}
+                  </>
+                ) : (
+                  <span className={styles.loading}>…</span>
+                )}
               </dd>
             </div>
             <div>
               <dt>连续</dt>
-              <dd className="num">{overview ? (overview.streak ? `${overview.streak} 天` : '—') : '…'}</dd>
+              <dd className="num">
+                {overview ? (overview.streak ? <><AnimatedNumber value={overview.streak} format={fmtCount} /> 天</> : '—') : <span className={styles.loading}>…</span>}
+              </dd>
             </div>
           </dl>
         </section>
@@ -247,7 +343,7 @@ export default function HomeView() {
         {active.length > 0 && (
           <section className={styles.section + ' card'} aria-label="未完成的练习">
             <h2 className="label">未完成 · {active.length}</h2>
-            <ul className={styles.resumeList}>
+            <ul ref={resumeListRef} className={styles.resumeList}>
               {active.map((x) => (
                 <li key={x.id}>
                   <button type="button" className={styles.resume} onClick={() => navigate(`/practice/${x.id}`)}>
@@ -279,7 +375,7 @@ export default function HomeView() {
             ) : null}
           </div>
           {groups?.groups.length ? (
-            <ul className={styles.groupList}>
+            <ul ref={groupListRef} className={styles.groupList}>
               {groups.groups.map((g) => (
                 <li key={g.session.id}>
                   <GroupRow group={g} />
@@ -287,7 +383,9 @@ export default function HomeView() {
               ))}
             </ul>
           ) : (
-            <p className={styles.resumeSub}>{groups ? '还没有做过的题组' : '正在加载…'}</p>
+            <p className={groups ? styles.resumeSub : `${styles.resumeSub} ${styles.loading}`}>
+              {groups ? '还没有做过的题组' : '正在加载…'}
+            </p>
           )}
         </section>
         <section className={styles.section + ' card'} aria-label="最近答题">
@@ -305,7 +403,11 @@ export default function HomeView() {
                 <QuestionRow key={a.id} qid={a.qid} attempt={a} stem={stems.get(a.qid)} twoLine />
               ))}
             </ul>
-          ) : <p className={styles.resumeSub}>{recent ? '还没有答题记录' : '正在加载…'}</p>}
+          ) : (
+            <p className={recent ? styles.resumeSub : `${styles.resumeSub} ${styles.loading}`}>
+              {recent ? '还没有答题记录' : '正在加载…'}
+            </p>
+          )}
         </section>
         </div>
 

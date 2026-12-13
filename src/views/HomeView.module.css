@@ -405,6 +405,11 @@
   min-width: 0;
 }
 
+/* 未完成列表的行不透明：FLIP 下推时行要压住下方露出来的行（见 useFlip.ts 的说明） */
+.resumeList > li {
+  background: var(--surface);
+}
+
 .resume {
   display: flex;
   justify-content: space-between;
@@ -444,6 +449,28 @@
   margin-top: 2px;
   color: var(--ink-3);
   font-size: 13px;
+}
+
+/* 加载中的占位文字：轻微呼吸。不做骨架屏——首页有内存缓存，回首页时加载态一闪而过，
+   占位块反而会闪；冷启动时这层呼吸就够传达「在加载了」 */
+.loading {
+  animation: loading-breathe 1.4s ease-in-out 0s infinite alternate;
+}
+
+@keyframes loading-breathe {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 全局 reduced-motion 规则只压时长（0.01ms），无限循环动画会被随机相位采样成闪烁，这里直接关掉 */
+@media (prefers-reduced-motion: reduce) {
+  .loading {
+    animation: none;
+  }
 }
 
 .resumeGo {
