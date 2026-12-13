@@ -92,8 +92,26 @@
 }
 
 .count {
+  margin-left: 4px;
   color: var(--ink-3);
   font-size: 11px;
+}
+
+/* 行测标签的题数：可点，跳作答记录列表看这批题；悬停给朱砂色（可点击态才用强调色） */
+.countBtn {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.countBtn:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .x {

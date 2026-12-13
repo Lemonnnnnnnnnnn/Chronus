@@ -3,6 +3,7 @@ import { FolderInput, Plus, X } from 'lucide-react'
 import { SHENLUN_MODULES, type BankInfo, type Subject, type TagInfo } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
+import { useHashPath } from '../lib/router'
 import styles from './TagManager.module.css'
 
 /** 一个标签条目 = （大类, 名字）；大类 '' = 未归类 */
@@ -30,6 +31,7 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
   const addingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const [, navigate] = useHashPath()
 
   const subjectQs = subject === 'shenlun' ? '?subject=shenlun' : ''
 
@@ -268,8 +270,8 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
                       onClick={() => (sameEntry(confirming, t) ? void remove(t) : startRename(t))}
                     >
                       {sameEntry(confirming, t) ? '确认删除？' : t.tag}
-                      <span className={styles.count}>{t.count}</span>
                     </button>
+                    {countView(t)}
                     <button
                       type="button"
                       className={styles.classify}
@@ -301,6 +303,25 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
       </div>
     </div>
   )
+
+  /** 题数：行测可点，跳作答记录列表看打了这个标签的题（标签只能做题时打，有标必有作答）；
+   *  申论作答记录页还没有标签筛选，题数只是数字。0 条也不给跳（过去是空列表） */
+  function countView(t: Entry) {
+    if (subject === 'shenlun' || t.count === 0) {
+      return <span className={styles.count}>{t.count}</span>
+    }
+    return (
+      <button
+        type="button"
+        className={styles.countBtn}
+        title={`看这 ${t.count} 道题的作答记录`}
+        aria-label={`查看 ${t.tag} 的作答记录`}
+        onClick={() => navigate(`/history/list?tags=${encodeURIComponent(t.tag)}`)}
+      >
+        {t.count}
+      </button>
+    )
+  }
 
   /** 「＋ 新增」：标题行的（module = null，大类用下拉选）和组头的（固定本组）共用一套输入框状态，
    *  但只有点开的那一枚变成输入框 */
