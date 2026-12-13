@@ -179,7 +179,7 @@ test('作答记录按标签筛（服务端 EXISTS）：不分大类，名字命�
 
 test('组卷按标签收窄：只出打了标签的题，但不停练、练习池规则照旧', () => {
   const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0)')
+  db.exec("CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0, qtype TEXT DEFAULT 'single')")
   db.exec('CREATE TABLE papers (qid TEXT, paper TEXT, region TEXT, year INTEGER, seq INTEGER)')
   const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, region, broken) VALUES (?, ?, ?, ?, ?, ?)')
   for (const q of ['g1', 'g2', 'g3']) ins.run(q, '判断推理', '图形推理', null, '', 0)

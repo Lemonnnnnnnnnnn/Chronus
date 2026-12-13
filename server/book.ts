@@ -3,6 +3,7 @@ import { row, rows } from './db'
 import { attemptsById } from './history'
 import { tagsOfMany } from './tags'
 import { durationOf } from '../shared/duration'
+import { HIDDEN_QTYPES } from '../shared/types'
 import type { QuestionStatus } from './selection'
 import type { AttemptNeighbors, BookMark, BookQuestion } from '../shared/types'
 
@@ -261,8 +262,8 @@ export function listBook(
     q.qtype = (bank?.qtype || q.last?.qtype || 'single') as BookQuestion['qtype']
   }
 
-  // 最近做过的在前，还没答过的排最后
-  return out.sort((a, b) => (b.last?.answeredAt ?? -1) - (a.last?.answeredAt ?? -1))
+  // 最近做过的在前，还没答过的排最后；多选、判断全系统默认不展示（见 HIDDEN_QTYPES），错题本、收藏不再有它们
+  return out.filter((q) => !HIDDEN_QTYPES.includes(q.qtype)).sort((a, b) => (b.last?.answeredAt ?? -1) - (a.last?.answeredAt ?? -1))
 }
 
 /**

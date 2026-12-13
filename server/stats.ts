@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { rows } from './db'
 import { MODULE_ORDER } from './bankinfo'
 import { add, finish, newBucket, type AttemptLike, type Bucket } from './buckets'
+import { HIDDEN_QTYPES } from '../shared/types'
 import type {
   AttemptResult,
   Overview,
@@ -20,8 +21,9 @@ const MAX_SERIES_DAYS = 366
 const MIN_SERIES_DAYS = 7
 const UNKNOWN = '未分类'
 
-// 算进统计的作答：没删除、有作答时间、属于这个科目
-const LIVE = 'deleted = 0 AND ephemeral = 0 AND answered_at IS NOT NULL AND subject = ?'
+// 算进统计的作答：没删除、有作答时间、属于这个科目；多选、判断全系统默认不展示（见 HIDDEN_QTYPES），
+// 统计页的趋势、明细、最耗时列表里都不出现（历史数据仍在库里）
+const LIVE = `deleted = 0 AND ephemeral = 0 AND answered_at IS NOT NULL AND subject = ? AND qtype NOT IN (${HIDDEN_QTYPES.map(() => '?').join(',')})`
 
 /** 本地日期 YYYY-MM-DD */
 export function dayKey(ts: number): string {
@@ -96,6 +98,7 @@ function perDayTotals(
     db,
     `SELECT result, time_ms, timed_out, answered_at FROM attempts WHERE ${LIVE}${extraWhere}`,
     subject,
+    ...HIDDEN_QTYPES,
     ...extraArgs,
   )) {
     const key = dayKey(r.answered_at)
@@ -146,7 +149,7 @@ export function computeStats(
     series.push({ date: dayKey(t), answered: b?.answered ?? 0, correct: b?.correct ?? 0, timeMs: b?.spent ?? 0 })
   }
 
-  const args: (string | number)[] = [opts.subject]
+  const args: (string | number)[] = [opts.subject, ...HIDDEN_QTYPES]
   let where = LIVE
   if (since !== null) {
     where += ' AND answered_at >= ?'
@@ -178,8 +181,9 @@ export function computeStats(
   const seen = new Map<string, number>()
   for (const r of rows<{ module: string | null; n: number }>(
     db,
-    'SELECT module, COUNT(DISTINCT qid) AS n FROM attempts WHERE deleted = 0 AND ephemeral = 0 AND subject = ? GROUP BY module',
+    `SELECT module, COUNT(DISTINCT qid) AS n FROM attempts WHERE deleted = 0 AND ephemeral = 0 AND subject = ? AND qtype NOT IN (${HIDDEN_QTYPES.map(() => '?').join(',')}) GROUP BY module`,
     opts.subject,
+    ...HIDDEN_QTYPES,
   )) {
     seen.set(r.module ?? UNKNOWN, r.n)
   }

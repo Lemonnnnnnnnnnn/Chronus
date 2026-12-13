@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { pickQuestions, poolSize, type QuestionStatus } from './selection'
+import { pickPaperQuestions, pickQuestions, poolSize, type QuestionStatus } from './selection'
 
 // 用一个很小的假题库检验组卷规则：
 //   材料组 M1：g1 g2 g3 g4 g5（资料分析，试卷题号 3 1 2 5 4）
@@ -9,7 +9,7 @@ import { pickQuestions, poolSize, type QuestionStatus } from './selection'
 //   散题：s1 s2 s3（数量关系）、z1（资料分析，单独一道）、b1（broken）
 function fixture() {
   const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0)')
+  db.exec("CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0, qtype TEXT DEFAULT 'single')")
   db.exec('CREATE TABLE papers (qid TEXT, paper TEXT, region TEXT, year INTEGER, seq INTEGER)')
   const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, region, broken) VALUES (?, ?, ?, ?, ?, ?)')
   for (const q of ['g1', 'g2', 'g3', 'g4', 'g5']) ins.run(q, '资料分析', '增长', 'M1', '', 0)
@@ -234,7 +234,7 @@ test('按大类收窄', () => {
 /** 只有表结构的小题库，测试自己插题：put(题号列表, 材料 id, 模块, 大类, 地区)，散题材料传 null */
 function bareFixture() {
   const db = new DatabaseSync(':memory:')
-  db.exec('CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0)')
+  db.exec("CREATE TABLE questions (qid TEXT, module TEXT, category TEXT, material_id TEXT, region TEXT, broken INTEGER DEFAULT 0, qtype TEXT DEFAULT 'single')")
   db.exec('CREATE TABLE papers (qid TEXT, paper TEXT, region TEXT, year INTEGER, seq INTEGER)')
   const ins = db.prepare('INSERT INTO questions (qid, module, category, material_id, region, broken) VALUES (?, ?, ?, ?, ?, ?)')
   const put = (qids: string[], material: string | null, module = '资料分析', category = '增长', region = '') => {
@@ -480,5 +480,24 @@ test('定向政治理论：材料不成组，全部按散题随机抽', () => {
     if (!contiguous(sh) || !contiguous(bj)) separated++
   }
   assert.ok(separated > 0, '20 次里应出现材料题被分散的情形（不再有组连续保证）')
+  src.db.close()
+})
+
+test('多选、判断全系统默认不出（HIDDEN_QTYPES）：不在池里、不出整卷、显式点名也压住', () => {
+  const src = fixture()
+  const insT = src.db.prepare('INSERT INTO questions (qid, module, category, material_id, region, broken, qtype) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  insT.run('m1', '数量关系', '数学运算', null, '', 0, 'multi')
+  insT.run('j1', '数量关系', '数学运算', null, '', 0, 'judge')
+  const paper = src.db.prepare('INSERT INTO papers (qid, paper, region, year, seq) VALUES (?, ?, ?, ?, ?)')
+  paper.run('m1', 'P2', '国考', 2021, 1)
+  paper.run('j1', 'P2', '国考', 2021, 2)
+
+  // 任何范围下都不出这两类
+  const picked = pickQuestions(src, none(), { ...base, count: 20 })
+  assert.ok(!picked.includes('m1') && !picked.includes('j1'))
+  // 显式点名要 multi 也拿不到：全局规则压过 scope 参数（不支持配置）
+  assert.deepEqual(pickQuestions(src, none(), { ...base, qtypes: ['multi'], count: 20 }), [])
+  // 整卷也跳过这两类（卷面会跳题号）
+  assert.deepEqual(pickPaperQuestions(src, 'P2', new Set()), [])
   src.db.close()
 })

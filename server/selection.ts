@@ -1,4 +1,4 @@
-import type { SessionMode } from '../shared/types'
+import { HIDDEN_QTYPES, type SessionMode } from '../shared/types'
 
 /**
  * 组卷：从题库里抽出一组有顺序的题目 id。
@@ -244,8 +244,9 @@ function fillMixed(tier: Unit[], need: number): Unit[] {
 
 /** 范围条件。年份、地区按「出现在哪套卷子里」算：同一道题可能在多套卷子里出现 */
 function scopeWhere(p: ScopeParams): { sql: string; args: (string | number)[] } {
-  const where: string[] = ['broken = 0']
-  const args: (string | number)[] = []
+  // 多选、判断全系统默认不出（见 HIDDEN_QTYPES）：范围怎么选都压着，显式传 qtypes 也压不住
+  const where: string[] = ['broken = 0', `qtype NOT IN (${HIDDEN_QTYPES.map(() => '?').join(',')})`]
+  const args: (string | number)[] = [...HIDDEN_QTYPES]
   const inList = (column: string, values: (string | number)[] | undefined) => {
     if (!values?.length) return
     where.push(`${column} IN (${values.map(() => '?').join(',')})`)
@@ -271,14 +272,16 @@ export function countCandidates(src: PickSource, p: ScopeParams): number {
   return src.query<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE ${sql}`, ...args)[0]?.n ?? 0
 }
 
-/** 模拟卷：一套真题按卷面题号顺序出，排除停练和不可作的题。真题练习整卷都出，不管做没做过 */
+/** 模拟卷：一套真题按卷面题号顺序出，排除停练和不可作的题（多选、判断不练，见 HIDDEN_QTYPES，卷面会跳题号）。真题练习整卷都出，不管做没做过 */
 export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<string>): string[] {
   const exclude = retired.size ? ` AND p.qid NOT IN (${[...retired].map(() => '?').join(',')})` : ''
+  const hidden = HIDDEN_QTYPES.map(() => '?').join(',')
   const picked = src.query<{ qid: string; seq: number }>(
     `SELECT p.qid, MIN(p.seq) AS seq
-       FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0
+       FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0 AND q.qtype NOT IN (${hidden})
       WHERE p.paper = ?${exclude}
       GROUP BY p.qid ORDER BY seq`,
+    ...HIDDEN_QTYPES,
     paper,
     ...retired,
   )

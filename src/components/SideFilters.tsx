@@ -7,7 +7,6 @@ import { useMemo } from 'react'
 import styles from './QuestionList.module.css'
 
 export type { QuestionFilter }
-export { EMPTY_FILTER } from '../lib/filters'
 
 /** 标签条目按名字聚合：侧栏按标签名筛（不分大类），同名跨大类的条目合并计数 */
 function aggregateTags(entries: TagInfo[]): TagInfo[] {
@@ -17,13 +16,6 @@ function aggregateTags(entries: TagInfo[]): TagInfo[] {
     .map(([tag, count]) => ({ tag, module: '', count }))
     .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1))
 }
-
-/** 题型格子与范围条 chip 共用的选项 */
-export const QTYPES = [
-  { value: 'single', label: '单选' },
-  { value: 'multi', label: '多选' },
-  { value: 'judge', label: '判断' },
-]
 
 /** 结果格子与范围条 chip 共用的选项 */
 export const RESULTS = [
@@ -107,17 +99,6 @@ export default function SideFilters({
           />
         </div>
       )}
-      <div>
-        <span className={styles.sideLabel}>题型</span>
-        <Cells
-          grid
-          min={84}
-          label="题型"
-          value={shown(value.qtypes)}
-          onChange={(next) => onChange({ ...value, qtypes: facet(value.qtypes)(next) })}
-          options={[{ value: ALL, label: '不限' }, ...QTYPES]}
-        />
-      </div>
       <div>
         <span className={styles.sideLabel}>解题时长</span>
         <Cells

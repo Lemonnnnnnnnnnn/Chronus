@@ -3,6 +3,7 @@ import { row, rows } from './db'
 import { MODULE_ORDER } from './bankinfo'
 import { add, finish, newBucket, type AttemptLike, type Bucket } from './buckets'
 import { DURATIONS } from '../shared/duration'
+import { HIDDEN_QTYPES } from '../shared/types'
 import type {
   AttemptBucket,
   AttemptCompare,
@@ -106,6 +107,9 @@ function filterWhere(f: AttemptFilter): { sql: string; args: (string | number)[]
   // 临时重练的作答不进作答记录页；按科目隔离（默认行测），防止申论作答混入行测记录
   const where: string[] = ['a.deleted = 0', 's.deleted = 0', 'a.ephemeral = 0', 'a.subject = ?']
   const args: (string | number)[] = [f.subject ?? 'xingce']
+  // 多选、判断全系统默认不展示（见 HIDDEN_QTYPES）：历史作答还在库里，只是列表、统计里不再出现
+  where.push(`COALESCE(a.qtype, 'single') NOT IN (${HIDDEN_QTYPES.map(() => '?').join(',')})`)
+  args.push(...HIDDEN_QTYPES)
   const inList = (column: string, values: (string | number)[] | undefined): void => {
     if (!values?.length) return
     where.push(`${column} IN (${values.map(() => '?').join(',')})`)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Ban, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Star, X } from 'lucide-react'
 import { durationOf } from '../../shared/duration'
 import type { BankInfo, BookMark, BookQuestion, SessionDetail, TagInfo } from '../../shared/types'
@@ -7,10 +7,11 @@ import TopBar from '../components/TopBar'
 import Cells from '../components/Cells'
 import QuestionRow from '../components/QuestionRow'
 import QuestionGroups from '../components/QuestionGroups'
-import SideFilters, { type QuestionFilter } from '../components/SideFilters'
+import SideFilters from '../components/SideFilters'
+import { ScopeBar, clearScope, scopeChipsOf } from '../components/ScopeBar'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
-import { useFilter } from '../lib/filters'
+import { filterFromQuery, filterToQuery, type QuestionFilter } from '../lib/filters'
 import { formatCount, formatDuration, formatPercent } from '../lib/format'
 import { setNavNeighbors } from '../lib/listNav'
 import { groupByModule } from '../lib/group'
@@ -103,8 +104,8 @@ export default function LibraryView({
   /** 错题本的行上多一个「移出错题本」 */
   dismissable?: boolean
 }) {
-  const [, navigate] = useHashPath()
-  const route = parseLibraryRoute(useHashPath()[0], active)
+  const [path, navigate] = useHashPath()
+  const route = parseLibraryRoute(path, active)
   const drill = route.list ? { module: route.modules[0], category: route.categories[0] } : null
   const [bank, setBank] = useState<BankInfo | null>(null)
   // 所有在用的标签：侧栏筛选项。空时不渲染那一组
@@ -113,21 +114,13 @@ export default function LibraryView({
   const [error, setError] = useState<string | null>(null)
   const [redoing, setRedoing] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('active')
-  // 侧栏筛选存在内存里：进题目详情再回来还是上次的样子，重启应用回到「不限」
-  const [filter, setFilter] = useFilter(active)
   // 标记的修改排队发：连点两下时后发的后到，列表最后停在哪一步和服务器一致
   const queue = useRef<Promise<unknown>>(Promise.resolve())
 
-  // 路由进了某一块的列表：模块、大类跟着路由走，其余筛选项用记着的
-  const routeKey = `${route.modules.join('\n')}|${route.categories.join('\n')}`
-  useEffect(() => {
-    const [modules, categories] = routeKey.split('|')
-    setFilter((cur) => ({
-      ...cur,
-      modules: modules ? modules.split('\n') : [],
-      categories: categories ? categories.split('\n') : [],
-    }))
-  }, [routeKey, setFilter])
+  // 筛选只有一个来源：地址栏。统计层和列表层共用同一段查询串，浏览器前进后退自然还原；
+  // 模块、大类是下钻维度，只在列表层的 URL 上（parseLibraryRoute），其余维度两层共享
+  const [, query = ''] = path.split('?')
+  const filter = useMemo(() => filterFromQuery(new URLSearchParams(query)), [query])
 
   /** 问卷缓存和页面 state 一起改，两处永远一致 */
   const applyQuestions = (updater: (list: BookQuestion[]) => BookQuestion[]): void => {
@@ -179,7 +172,7 @@ export default function LibraryView({
   /** 把这一块的题整块重做：只出这一页的集合里、这些模块 / 大类 / 标签范围内的题 */
   const redo = async (
     key: string,
-    scope: { modules: string[]; categories?: string[]; qtypes?: string[]; tags?: string[] },
+    scope: { modules: string[]; categories?: string[]; tags?: string[] },
     count: number,
   ) => {
     if (count <= 0 || redoing !== null) return
@@ -202,26 +195,22 @@ export default function LibraryView({
   const inScope = (q: { module: string; category: string }) =>
     (!filter.modules.length || filter.modules.includes(q.module)) && (!filter.categories.length || filter.categories.includes(q.category))
 
+  /** 范围筛选（时长、标签；题型已退役）：列表行和统计层卡片同口径，点卡片进去数字才对得上 */
+  const inRange = (q: BookQuestion) =>
+    (!filter.durations.length || (q.last !== null && filter.durations.includes(durationOf(q.last.timeMs)))) &&
+    (!filter.tags.length || q.tags.some((t) => filter.tags.includes(t)))
+
   const mine = questions?.filter((q) => pick(q) !== null) ?? []
-  const activeCount = mine.filter((q) => pick(q) === 'active').length
-  const retiredCount = mine.length - activeCount
+  const activeCount = mine.filter((q) => pick(q) === 'active' && inRange(q)).length
+  const retiredCount = mine.filter((q) => pick(q) === 'retired' && inRange(q)).length
   const rows = mine
     .filter((q) => pick(q) === tab)
     .filter(inScope)
-    .filter((q) => !filter.qtypes.length || filter.qtypes.includes(q.qtype))
-    .filter((q) => !filter.durations.length || (q.last !== null && filter.durations.includes(durationOf(q.last.timeMs))))
-    // 标签任一命中就算（多选「或」，和模块同款）；空 = 不限
-    .filter((q) => !filter.tags.length || q.tags.some((t) => filter.tags.includes(t)))
+    .filter(inRange)
   const stems = useStems(rows.map((q) => q.qid))
   // 行的回看地址带上筛选：练习页里「下一题」沿这个列表走
   const rowCtx = (() => {
-    const qs = new URLSearchParams()
-    const add = (key: string, values: string[]): void => values.forEach((v) => qs.append(key, v))
-    add('modules', filter.modules)
-    add('categories', filter.categories)
-    add('tags', filter.tags)
-    add('qtypes', filter.qtypes)
-    add('durations', filter.durations)
+    const qs = new URLSearchParams(filterToQuery(filter))
     qs.set('from', source)
     return qs.toString()
   })()
@@ -276,19 +265,31 @@ export default function LibraryView({
     empty(),
   )
 
-  const drillTo = (d: { module?: string; category?: string } | null): void => {
-    if (!d) {
-      navigate(`/${active}`)
-      return
-    }
-    const qs = new URLSearchParams()
-    if (d.module) qs.set('modules', d.module)
-    if (d.category) qs.set('categories', d.category)
-    const query = qs.toString()
-    navigate(`/${active}/list${query ? `?${query}` : ''}`)
+  /** 筛选微调（点侧栏格子、点范围条 chip）：replace 写地址栏，不把每一步都压进浏览器历史。
+      统计层和列表层共用同一套查询串：统计卡片跟着侧栏筛选走 */
+  const writeFilter = (next: QuestionFilter): void => {
+    const base = drill ? `/${active}/list` : `/${active}`
+    const q = filterToQuery(next)
+    navigate(q ? `${base}?${q}` : base, { replace: true })
   }
 
-  const redoButton = (key: string, label: string, scope: { modules: string[]; categories?: string[]; qtypes?: string[]; tags?: string[] }, n: number) => (
+  /** 下钻和返回是真实导航（push）：浏览器前进、后退能还原。
+      去列表层：地址 = 模块/大类 + 当前范围；回统计层：去掉模块/大类，范围保留 */
+  const drillTo = (d: { module?: string; category?: string } | null): void => {
+    if (!d) {
+      const q = filterToQuery({ ...filter, modules: [], categories: [] })
+      navigate(q ? `/${active}?${q}` : `/${active}`)
+      return
+    }
+    const q = filterToQuery({
+      ...filter,
+      modules: d.module ? [d.module] : [],
+      categories: d.category ? [d.category] : [],
+    })
+    navigate(q ? `/${active}/list?${q}` : `/${active}/list`)
+  }
+
+  const redoButton = (key: string, label: string, scope: { modules: string[]; categories?: string[]; tags?: string[] }, n: number) => (
     <button type="button" className={listStyles.redoBtn} disabled={redoing !== null || n <= 0} onClick={() => void redo(key, scope, n)}>
       <RotateCcw size={12} strokeWidth={1.75} aria-hidden />
       {redoing === key ? '正在组卷…' : label}
@@ -330,6 +331,7 @@ export default function LibraryView({
   )
 
   const level2Title = drill?.category ? `${drill.module} · ${drill.category}` : drill?.module || title
+  const scopeChips = scopeChipsOf(filter, writeFilter)
 
   return (
     <Sheet>
@@ -337,7 +339,7 @@ export default function LibraryView({
       <div className={listStyles.layout}>
         {drill && (
           <aside className={listStyles.sidebar}>
-            <SideFilters bank={bank} value={filter} onChange={setFilter} tags={tagList} />
+            <SideFilters bank={bank} value={filter} onChange={writeFilter} tags={tagList} />
           </aside>
         )}
 
@@ -350,6 +352,7 @@ export default function LibraryView({
                 <span className={listStyles.spacer} />
                 {redoButton('all', `重做全部 ${Math.min(activeCount, MAX_COUNT)} 题`, { modules: [], categories: [] }, activeCount)}
               </div>
+              {scopeChips.length > 0 && <ScopeBar chips={scopeChips} onClear={() => writeFilter(clearScope(filter))} />}
               {error && (
                 <p className={listStyles.error} role="alert">
                   {error}
@@ -419,7 +422,7 @@ export default function LibraryView({
                 <h1 className={listStyles.title}>{level2Title}</h1>
                 <span className={`${listStyles.sub} num`}>共 {formatCount(rows.length)} 题</span>
                 <span className={listStyles.spacer} />
-                {redoButton(`page:${tab}`, `重做这 ${Math.min(rows.length, MAX_COUNT)} 题`, { modules: filter.modules, categories: filter.categories, qtypes: filter.qtypes, tags: filter.tags }, rows.length)}
+                {redoButton(`page:${tab}`, `重做这 ${Math.min(rows.length, MAX_COUNT)} 题`, { modules: filter.modules, categories: filter.categories, tags: filter.tags }, rows.length)}
               </div>
 
               {retiredCount > 0 && (

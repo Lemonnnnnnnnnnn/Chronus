@@ -1,7 +1,6 @@
-import { useCallback, useSyncExternalStore } from 'react'
 import { durationIds } from '../../shared/duration'
 
-/** 筛选格子里的「不限」 */
+/** 格子里的「不限」 */
 export const ALL = 'all'
 
 /**
@@ -16,14 +15,14 @@ export function facet(current: string[]): (next: string[]) => string[] {
 /** 格子组件里该高亮哪些：没选任何一项时亮着「不限」 */
 export const shown = (current: string[]): string[] => (current.length ? current : [ALL])
 
-/** 列表页侧栏的筛选条件。空数组表示不限 */
+/** 列表页侧栏的筛选条件。空数组表示不限。
+ *  题型（qtypes）已退役：多选、判断全系统默认不展示（shared/types 的 HIDDEN_QTYPES），
+ *  服务器端统一过滤，这里不再有题型维度；旧深链里的 qtypes 参数直接忽略 */
 export interface QuestionFilter {
   modules: string[]
   categories: string[]
   /** 手动标签：打了这些标签（任一）的题才算；空数组 = 不限 */
   tags: string[]
-  /** 出哪些题型；空数组 = 不限。错题本、收藏的内存筛选默认只看单选（EMPTY_FILTER）；作答记录的默认不限，随 URL 走 */
-  qtypes: string[]
   /** 解题时长的档位，见 shared/duration.ts */
   durations: string[]
   results: string[]
@@ -33,50 +32,17 @@ export interface QuestionFilter {
   regions: string[]
 }
 
-export const EMPTY_FILTER: QuestionFilter = { modules: [], categories: [], tags: [], qtypes: ['single'], durations: [], results: [], years: [], regions: [] }
-
-/**
- * 侧栏筛选的缓存：应用运行期间记得每个页面（wrong / starred / history）筛过什么——
- * 点进一道题的详情、返回来还是上次的样子。本质是临时缓存，不落盘：重启应用回到默认。
- * 模块、大类不归这里管：它们由列表页的路由带着走。
- */
-const saved = new Map<string, QuestionFilter>()
-const listeners = new Set<() => void>()
-
-const subscribe = (l: () => void): (() => void) => {
-  listeners.add(l)
-  return () => {
-    listeners.delete(l)
-  }
-}
-
-/** 读出来的条目补上缺的字段：加 qtypes 之前存的缓存里没有它。写入时补齐，读取才一直是同一个引用 */
-const withDefaults = (f: QuestionFilter | undefined): QuestionFilter => ({ ...EMPTY_FILTER, ...f, qtypes: f?.qtypes ?? EMPTY_FILTER.qtypes })
-
-export function useFilter(page: string): [QuestionFilter, (next: QuestionFilter | ((cur: QuestionFilter) => QuestionFilter)) => void] {
-  const filter = useSyncExternalStore(
-    subscribe,
-    () => saved.get(page) ?? EMPTY_FILTER,
-    () => saved.get(page) ?? EMPTY_FILTER,
-  )
-  const set = useCallback((next: QuestionFilter | ((cur: QuestionFilter) => QuestionFilter)) => {
-    const value = typeof next === 'function' ? next(withDefaults(saved.get(page))) : withDefaults(next)
-    saved.set(page, value)
-    for (const l of listeners) l()
-  }, [])
-  return [filter, set]
-}
-
 /** 筛选里的时长档位是否合法（从别处恢复时兜底用） */
 export const isDurationId = (v: string): boolean => (durationIds as readonly string[]).includes(v)
 
-/* —— 作答记录页的筛选 ↔ URL 查询串 ——
-   作答记录的筛选全部住在地址栏里：统计卡片层（#/history）和明细列表层（#/history/list）共用同一段查询串，
-   参数名与 /api/attempts 一致。模块、大类是下钻维度：只在列表层的 URL 上，统计层永远不带。 */
+/* —— 列表页的筛选 ↔ URL 查询串 ——
+   三个列表页（错题本、收藏、作答记录）的筛选全部住在地址栏里：统计卡片层和明细列表层
+   共用同一段查询串，参数名与接口一致。模块、大类是下钻维度：只在列表层的 URL 上，统计层永远不带。 */
 
 /**
- * URL 查询串 → 筛选对象。缺的维度 = 不限（空数组）；题型的默认也是不限，不走 EMPTY_FILTER 的「仅单选」。
+ * URL 查询串 → 筛选对象。缺的维度 = 不限（空数组）。
  * 深链里可能带来乱值：空串和「不限」的占位值丢掉，年份只留正整数，时长档位不在表里也丢掉，剩下的照单全收。
+ * qtypes 参数（历史遗留）直接忽略：多选、判断全系统不展示，单选之外没有可筛的题型。
  */
 export function filterFromQuery(qs: URLSearchParams): QuestionFilter {
   const list = (key: string): string[] => qs.getAll(key).filter((v) => v !== '' && v !== ALL)
@@ -84,7 +50,6 @@ export function filterFromQuery(qs: URLSearchParams): QuestionFilter {
     modules: list('modules'),
     categories: list('categories'),
     tags: list('tags'),
-    qtypes: list('qtypes'),
     durations: list('durations').filter(isDurationId),
     results: list('results'),
     years: list('years')
@@ -106,7 +71,6 @@ export function filterToQuery(f: QuestionFilter): string {
   add('modules', f.modules)
   add('categories', f.categories)
   add('tags', f.tags)
-  add('qtypes', f.qtypes)
   add('durations', f.durations)
   add('results', f.results)
   add('years', f.years)

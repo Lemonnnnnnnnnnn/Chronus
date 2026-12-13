@@ -1,5 +1,5 @@
 import type { Bank } from './bank'
-import { SHENLUN_MODULES, type BankInfo, type PaperInfo } from '../shared/types'
+import { SHENLUN_MODULES, HIDDEN_QTYPES, type BankInfo, type PaperInfo } from '../shared/types'
 
 /** 模块的固定展示顺序：练习里主刷的在前，数量关系刷得少垫底 */
 export const MODULE_ORDER = ['言语理解与表达', '判断推理', '资料分析', '常识判断', '政治理论', '数量关系']
@@ -14,8 +14,10 @@ const rank = (m: string, subject: 'xingce' | 'shenlun') => {
 export function papersInfo(bank: Bank): PaperInfo[] {
   return bank
     .query<{ paper: string; region: string | null; year: number | null; questions: number }>(
+      // 题数按实际可练算：多选、判断全系统不练（见 HIDDEN_QTYPES），整卷列表里不计它们
       `SELECT p.paper AS paper, MAX(p.region) AS region, MAX(p.year) AS year, COUNT(DISTINCT p.qid) AS questions
          FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0
+          AND q.qtype NOT IN (${HIDDEN_QTYPES.map((q) => `'${q}'`).join(',')})
         GROUP BY p.paper
         ORDER BY year DESC, questions DESC, paper`,
     )

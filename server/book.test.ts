@@ -228,3 +228,17 @@ test('迁移后旧语义的标记能读成新的：收藏的没做错、移出�
   assert.deepEqual(getBookMark(db, 'q1'), { qid: 'q1', starred: false, inWrongBook: true, retired: false, guessed: false })
   db.close()
 })
+
+test('多选、判断的题全系统默认不展示（HIDDEN_QTYPES）：做错了也不进错题本', () => {
+  const { db, session, question, answer } = fixture()
+  session.run('s1', 2, 2)
+  question.run('s1', 'q1', 0)
+  question.run('s1', 'q2', 1)
+  answer('a1', 's1', 'q1', 0, 'wrong', 10)
+  answer('a2', 's1', 'q2', 1, 'wrong', 20)
+  // 把 q2 的作答题型改成多选（attempts.qtype 默认 single）
+  db.prepare("UPDATE attempts SET qtype = 'multi' WHERE qid = 'q2'").run()
+  const qids = listBook(db, meta).map((q) => q.qid)
+  assert.deepEqual(qids, ['q1'])
+  db.close()
+})

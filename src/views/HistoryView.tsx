@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronLeft, Trash2, X } from 'lucide-react'
+import { ChevronLeft, Trash2 } from 'lucide-react'
 import type {
   AttemptBucket,
   AttemptCompare,
@@ -15,12 +15,12 @@ import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import QuestionRow from '../components/QuestionRow'
 import QuestionGroups, { CategorySections } from '../components/QuestionGroups'
-import SideFilters, { QTYPES, RESULTS, type QuestionFilter } from '../components/SideFilters'
+import SideFilters, { type QuestionFilter } from '../components/SideFilters'
 import GroupRow from '../components/GroupRow'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { filterFromQuery, filterToQuery } from '../lib/filters'
-import { DURATIONS } from '../../shared/duration'
+import { ScopeBar, clearScope as clearScopeFilter, scopeChipsOf } from '../components/ScopeBar'
 import { formatCount, formatDuration, formatPercent } from '../lib/format'
 import { setNavNeighbors } from '../lib/listNav'
 import { groupByCategory } from '../lib/group'
@@ -181,43 +181,6 @@ function CompareTable({
 function Nums({ children }: { children: ReactNode }) {
   return <div className={listStyles.lvCardNums}>{children}</div>
 }
-
-/** 范围条上的一枚 chip：label 展示维度和值，✕ 单独移除这一个值 */
-interface ScopeChip {
-  key: string
-  label: string
-  remove: () => void
-}
-
-/** 统计卡片上方的范围条：URL 上有激活筛选时才出现；✕ 单独移除一个值，「清除全部」清掉整个范围 */
-function ScopeBar({ chips, onClear }: { chips: ScopeChip[]; onClear: () => void }) {
-  return (
-    <div className={listStyles.scopeBar} role="group" aria-label="当前筛选范围">
-      {chips.map((c) => (
-        <span key={c.key} className={listStyles.scopeChip}>
-          {c.label}
-          <button
-            type="button"
-            className={listStyles.scopeChipX}
-            title={`移除${c.label}`}
-            aria-label={`移除${c.label}`}
-            onClick={c.remove}
-          >
-            <X size={12} strokeWidth={1.75} aria-hidden />
-          </button>
-        </span>
-      ))}
-      <button type="button" className={listStyles.scopeClear} onClick={onClear}>
-        清除全部
-      </button>
-    </div>
-  )
-}
-
-// chip 的说法和侧栏格子保持一致；题型 chip 用「仅 X」的口吻
-const qtypeName = (v: string): string => QTYPES.find((t) => t.value === v)?.label ?? v
-const durationName = (v: string): string => DURATIONS.find((d) => d.id === v)?.label ?? v
-const resultName = (v: string): string => RESULTS.find((r) => r.value === v)?.label ?? v
 
 /** 作答记录，两层导航：先看按模块和大类汇总的统计，点一块进该块的作答列表 */
 export default function HistoryView() {
@@ -443,52 +406,9 @@ export default function HistoryView() {
     return qs.toString()
   })()
   // 当前 URL 上的范围筛选拆成 chip。模块、大类不走范围条（侧栏里能改），其余维度点 ✕ 单独移除
-  const scopeChips: ScopeChip[] = []
-  for (const v of filter.qtypes) {
-    scopeChips.push({
-      key: `qtypes:${v}`,
-      label: `仅${qtypeName(v)}`,
-      remove: () => writeFilter({ ...filter, qtypes: filter.qtypes.filter((x) => x !== v) }),
-    })
-  }
-  for (const v of filter.durations) {
-    scopeChips.push({
-      key: `durations:${v}`,
-      label: `时长 ${durationName(v)}`,
-      remove: () => writeFilter({ ...filter, durations: filter.durations.filter((x) => x !== v) }),
-    })
-  }
-  for (const v of filter.results) {
-    scopeChips.push({
-      key: `results:${v}`,
-      label: `结果 ${resultName(v)}`,
-      remove: () => writeFilter({ ...filter, results: filter.results.filter((x) => x !== v) }),
-    })
-  }
-  for (const v of filter.tags) {
-    scopeChips.push({
-      key: `tags:${v}`,
-      label: `标签 ${v}`,
-      remove: () => writeFilter({ ...filter, tags: filter.tags.filter((x) => x !== v) }),
-    })
-  }
-  for (const y of filter.years) {
-    scopeChips.push({
-      key: `years:${y}`,
-      label: `年份 ${y}`,
-      remove: () => writeFilter({ ...filter, years: filter.years.filter((x) => x !== y) }),
-    })
-  }
-  for (const v of filter.regions) {
-    scopeChips.push({
-      key: `regions:${v}`,
-      label: `地区 ${v}`,
-      remove: () => writeFilter({ ...filter, regions: filter.regions.filter((x) => x !== v) }),
-    })
-  }
+  const scopeChips = scopeChipsOf(filter, writeFilter)
   /** 清除全部范围筛选（模块、大类归侧栏管，不归它管） */
-  const clearScope = (): void =>
-    writeFilter({ ...filter, tags: [], qtypes: [], durations: [], results: [], years: [], regions: [] })
+  const clearScope = (): void => writeFilter(clearScopeFilter(filter))
 
   const grand = stats.reduce(
     (s, x) => {

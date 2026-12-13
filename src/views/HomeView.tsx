@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Dices, Play, SlidersHorizontal } from 'lucide-react'
-import type { LimitKind, QType } from '../../shared/types'
+import type { LimitKind } from '../../shared/types'
 import type { AttemptRecord, BankInfo, Overview, Session, SessionDetail, SessionPage } from '../../shared/types'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
@@ -33,9 +33,6 @@ import styles from './HomeView.module.css'
 
 /** 首页列几条最近作答的题 */
 const RECENT = 3
-
-/** 题型在界面上的说法 */
-const QTYPE_LABEL: Record<QType, string> = { single: '单选', multi: '多选', judge: '判断' }
 
 /** 接口报的数：范围内一共几题，其中练习池里没做过的几题、习题本里做过的几题 */
 interface MatchInfo {
@@ -176,9 +173,8 @@ export default function HomeView() {
 
   const moduleInfo = bank?.modules.filter((m) => config.modules.includes(m.module)) ?? []
   const categories = moduleInfo.flatMap((m) => m.categories)
-  // 筛选摘要：三项各报各的状态，没选的就写「不限」，不用兜底文案
+  // 筛选摘要：两项各报各的状态，没选的就写「不限」；题型不在这里（多选、判断全系统不练）
   const filterText = [
-    config.qtypes.length ? config.qtypes.map((t) => QTYPE_LABEL[t]).join('、') : '题型不限',
     config.years.length ? yearsText(config.years) : '年份不限',
     config.regions.length ? config.regions.join('、') : '地区不限',
   ].join('、')
@@ -407,25 +403,6 @@ export default function HomeView() {
                 </button>
                 {filtersOpen && (
                   <div className={styles.filters}>
-                    <div>
-                      <span className={styles.filterLabel}>题型</span>
-                      <Cells
-                        multi
-                        grid
-                        // 题型/年份/地区和模块、大类用同一个最小宽度（170）：
-                        // 容器同宽 + 同 min，所有筛选卡片等宽、列也对齐
-                        min={170}
-                        label="题型"
-                        value={shown(config.qtypes)}
-                        onChange={(next) => update({ qtypes: facet(config.qtypes)(next) as QType[] })}
-                        options={[
-                          { value: ALL, label: '不限' },
-                          { value: 'single', label: '单选' },
-                          { value: 'multi', label: '多选' },
-                          { value: 'judge', label: '判断' },
-                        ]}
-                      />
-                    </div>
                     <div>
                       <span className={styles.filterLabel}>年份</span>
                       <Cells

@@ -245,3 +245,15 @@ test('attemptFacets：作答过的年份、地区及各自的作答次数', () =
   assert.deepEqual(attemptFacets(db, 'shenlun'), { years: [], regions: [] })
   db.close()
 })
+
+test('多选、判断的作答全系统默认不展示（HIDDEN_QTYPES）：列表、总数、显式筛选都拿不到', () => {
+  const { db } = fixture()
+  // 把 q1 的作答题型改成多选（attempts.qtype 默认 single）
+  db.prepare("UPDATE attempts SET qtype = 'multi' WHERE qid = 'q1'").run()
+  const result = listAttempts(db, { limit: 50, offset: 0 })
+  assert.equal(result.total, all.length - 1)
+  assert.ok(!page(result.attempts).includes('s1/q1'))
+  // 显式点名要 multi 也拿不到：全局规则压过筛选参数（不支持配置）
+  assert.deepEqual(listAttempts(db, { limit: 50, offset: 0, qtypes: ['multi'] }).attempts, [])
+  db.close()
+})

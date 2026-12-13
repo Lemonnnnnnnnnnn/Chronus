@@ -22,6 +22,10 @@ export type AttemptResult = 'correct' | 'wrong' | 'timeout' | 'subjective'
 /** single 单选；multi 不定项（可多选）；judge 正确/错误二选一 */
 export type QType = 'single' | 'multi' | 'judge'
 
+/** 全系统默认排除的题型：多选、判断不出题也不展示（业务规则，无配置项）。
+ *  出题、错题本、收藏、作答记录、统计都在查询层过滤；历史作答数据保留在库里，只是界面不再出现 */
+export const HIDDEN_QTYPES: readonly QType[] = ['multi', 'judge']
+
 export interface BankStatus {
   subject: Subject
   version: string
@@ -351,6 +355,8 @@ export interface QuestionResult {
   doubt: string | null
   verified: boolean
   deep: DeepNotes | null
+  /** 这道题正式练过的次数（含本次；临时重练不计，与错题本/收藏聚合同口径） */
+  attemptCount: number
 }
 
 /** 提交之后返回的结果 */
