@@ -16,7 +16,7 @@ export default function Ruler({ states, current, onSelect }: RulerProps) {
   return (
     <div
       className={styles.ruler}
-      style={{ ['--n' as string]: states.length, ['--cur' as string]: current + 1 }}
+      style={{ ['--n' as string]: states.length }}
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={states.length}

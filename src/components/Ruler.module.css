@@ -43,7 +43,8 @@
   background-color: var(--tint);
 }
 
-/* 当前题：一道竖线，顶到上沿 */
+/* 当前题：一道竖线，顶到上沿，钉在当前格左缘——最后一题也一样，
+   不能贴到条末（否则从倒数第二题进最后一题时标记会跨两格，看起来直接跳到结尾） */
 .tick.current::after {
   position: absolute;
   top: 0;
@@ -53,12 +54,6 @@
   margin-left: 1px;
   background: var(--accent);
   content: "";
-}
-
-.tick.current:last-of-type::after {
-  right: 0;
-  left: auto;
-  margin-left: 0;
 }
 
 .tick.correct {
