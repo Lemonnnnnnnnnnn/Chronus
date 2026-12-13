@@ -191,3 +191,103 @@ test('自含题摘除的保留例外：重合、依赖词、专名、设问短�
     '资料分析不动',
   )
 })
+
+test('言语：语句判断题摘错挂材料，小组也生效', () => {
+  const m = `<p>${'甲'.repeat(200)}</p>`
+  const judge = {
+    module: '言语理解与表达',
+    groupSize: 5, // 低于组门槛，语句判断题规则照样介入
+    analysisHtml: '',
+    materialHtml: m,
+  }
+  // 语句表达：语病判断，选项是完整句子，题干即题目本体
+  assert.equal(
+    decideMaterial({
+      ...judge,
+      category: '语句表达',
+      qid: 'q1',
+      stemHtml: '<p>从给出的几句话中选出没有语病的一句：</p>',
+      optionsHtml: '<p>某句话一。</p><p>某句话二。</p>',
+    }).keep,
+    false,
+  )
+  // 片段阅读误标的语病题（吉林乙级文章阅读组实测形态）
+  assert.equal(
+    decideMaterial({
+      ...judge,
+      category: '片段阅读',
+      qid: 'q2',
+      stemHtml: '<p>下列语句表达有误的一项是：</p>',
+      optionsHtml: '<p>某句话一。</p><p>某句话二。</p>',
+    }).keep,
+    false,
+  )
+  // 逻辑填空：空位在题干里的填词题
+  assert.equal(
+    decideMaterial({
+      ...judge,
+      category: '逻辑填空',
+      qid: 'q3',
+      stemHtml: '<p>大脑具有把化学信号从一条神经（  ）到另一条神经的传输功能。</p>',
+      optionsHtml: '<p>传递</p><p>传送</p><p>输送</p><p>运输</p>',
+    }).keep,
+    false,
+  )
+  // 逻辑填空误标的判断题：选项就是正确/错误（拼接 HTML 与 JSON 两种形态）
+  const judgeStem = '<p>某判断句本身的说法对不对。</p>'
+  assert.equal(
+    decideMaterial({ ...judge, category: '逻辑填空', qid: 'q4', stemHtml: judgeStem, optionsHtml: '<p>正确</p><p>错误</p>' }).keep,
+    false,
+  )
+  assert.equal(
+    decideMaterial({
+      ...judge,
+      category: '逻辑填空',
+      qid: 'q5',
+      stemHtml: judgeStem,
+      optionsHtml: JSON.stringify([{ key: 'A', html: '正确' }, { key: 'B', html: '错误' }]),
+    }).keep,
+    false,
+  )
+})
+
+test('言语：语句判断题的真读者保留', () => {
+  const m = '<p>科学家就科研成果的通俗化解读进行了讨论，认为科学传播别走样，研究成果可能被标题党扭曲变形，需要把握力道。</p>'
+  const judge = {
+    module: '言语理解与表达',
+    groupSize: 5,
+    category: '片段阅读',
+    qid: 'q6',
+    analysisHtml: '',
+    materialHtml: m,
+  }
+  // 题干引用文章结构（文中画线句的语病）：真读者
+  assert.equal(
+    decideMaterial({ ...judge, stemHtml: '<p>文中画线句子有语病，选出修改正确的一项：</p>', optionsHtml: '<p>改法一。</p>' }).keep,
+    true,
+  )
+  // 解析引用文段（文章阅读的句中填空，解析必提文段）
+  assert.equal(
+    decideMaterial({
+      ...judge,
+      stemHtml: '<p>下列语句表达有误的一项是：</p>',
+      analysisHtml: '<p>B项与文段意思相反，当选。</p>',
+      optionsHtml: '<p>某句话一。</p>',
+    }).keep,
+    true,
+  )
+  // 选项提到材料里的实体（科学传播别走样）→ 实体重合保留
+  assert.equal(
+    decideMaterial({
+      ...judge,
+      stemHtml: '<p>下列语句表达有误的一项是：</p>',
+      optionsHtml: '<p>科学传播别走样的说法是对的。</p>',
+    }).keep,
+    true,
+  )
+  // 普通片段阅读设问不触发本规则，走原有分支（短题干保留）
+  assert.equal(
+    decideMaterial({ ...judge, category: '片段阅读', qid: 'q7', stemHtml: '<p>最适合做短文标题的是：</p>', optionsHtml: '<p>标题一。</p>' }).keep,
+    true,
+  )
+})

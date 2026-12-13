@@ -399,6 +399,7 @@ function main() {
       const groupSize = refs.reduce((m, x) => Math.max(m, refCounts.get(x.key) ?? 0), 0)
       const noise = decideMaterial({
         module: text(r.module),
+        category: text(r.category),
         groupSize,
         qid: r.qid,
         stemHtml: stem,

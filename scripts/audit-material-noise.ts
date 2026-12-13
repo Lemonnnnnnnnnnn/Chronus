@@ -134,6 +134,7 @@ function main() {
     }
     const d = decideMaterial({
       module: r.module,
+      category: r.category,
       groupSize,
       qid: r.qid,
       stemHtml: r.stem,

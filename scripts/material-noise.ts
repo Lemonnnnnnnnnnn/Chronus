@@ -12,6 +12,10 @@
  *     文章/案例错挂到独立散题上（2025-12 上海/江苏多卷逐题审计验证），
  *     小组门槛管不到这类散题。解析里的依赖词不查：真题库 17 例全是误报
  *     （「材料可知/文段」指题干自己的文字，「上图」指解析配图）。
+ *   - 语句判断题摘除：语病/歧义/修辞/用词判断题做的是选项句子本身，材料
+ *     纯属错挂（2026-01 审计验证：吉林乙级文章阅读组里混着挂着同组文章的
+ *     语病题、天津选调语病节粘着另一篇文章）。这类题无论组大小都摘，解析
+ *     的依赖词要查——文章阅读的句中填空解析必提「文段」，是保留信号。
  *   - 言语：材料是一篇完整文章，组内混着「真读文章的题」和自带文段的胶水题。
  *     真读者的题干必然短（文段在材料里）、无填空空位；长题干是内联文段的
  *     片段阅读、带空是逻辑填空，两者都自含，材料是多余的。
@@ -28,6 +32,14 @@ export const NOISE_GROUP_MIN = 9
 
 /** 言语题干短于这个长度视为「文段在材料里」的文章阅读；内联文段的片段阅读普遍更长 */
 export const YANYU_SHORT_STEM = 120
+
+/**
+ * 语句判断式题干：判断的是选项句子本身的正误/歧义/修辞/用词，不读材料。
+ * 故意不含「填入横线处最恰当的句子」这类填空设问——它们的空位可能在
+ * 材料文章里，是真读者（保留信号靠解析的「文段」等措辞和实体重合）。
+ */
+export const SENTENCE_JUDGEMENT_STEM =
+  /(语句表达(有误|无误)|语病|歧义|语气.*委婉|语意明确|表达最连贯|语序|结构与其他三句|主题思想不同于|标点符号|修辞|(拟人|比喻|夸张|排比|借代|对偶)|用词不当|用语(正确|得体)|(关联词语|引用诗文|古诗词|名言)(使用)?不?(恰当|正确))/
 
 /**
  * 题干或解析里出现这些说法，说明这道题要对着材料/表格/公文才能做。
@@ -78,6 +90,30 @@ function hasBlanks(stemPlain: string): boolean {
 
 /** 引用文章结构的说法：短题干带空但有这些词，是「文章阅读的句中填空」而非逻辑填空 */
 export const PASSAGE_WORDS = /(本文|该文|文中|文意|文段|文章|这几段文字|这段文字|原文|自然段|划线|画线)/
+
+/** 判断题的选项就是这两个词（源库常把常识判断题标成言语，材料全属错挂） */
+function isJudgeOptions(optionsHtml: string): boolean {
+  // 审计侧传原始 JSON 列，导入侧传拼接 HTML，两种形态都认
+  try {
+    const parsed = JSON.parse(optionsHtml) as { html?: string }[]
+    if (Array.isArray(parsed)) {
+      const texts = parsed.map((o) => plainText(o?.html ?? '').trim())
+      return texts.length === 2 && texts[0] === '正确' && texts[1] === '错误'
+    }
+  } catch {
+    // 不是 JSON，走下面的拼接文本判定
+  }
+  return plainText(optionsHtml).replace(/\s+/g, '') === '正确错误'
+}
+
+/**
+ * 逻辑填空的空位可见性：空位括号（（ ）里只有空白）或长空白段就在题干里。
+ * 真题的空位常用不换行空格排（（NBSP×2）），plainText 折成普通空格后
+ * hasBlanks 的 3+ 门槛够不到，这里单独认空位括号。
+ */
+function blankVisible(stemPlain: string): boolean {
+  return hasBlanks(stemPlain) || /[（(]\s{0,8}[）)]/.test(stemPlain)
+}
 
 /** 资料型材料的特征：整段是数据表/多份资料，读它是在查数，不是读文章 */
 const DATA_MATERIAL = /请阅读以下资料|阅读以下资料|根据以下资料|根据下列资料|资料\d|资料[一二三四五六七八九十]/
@@ -169,6 +205,7 @@ export type MaterialKeepReason =
   | '组不大不动'
   | '人工审计保留'
   | '自含题摘除'
+  | '语句判断题摘除'
   | '言语短题干保留'
   | '资料组无关联摘除'
   | '有依赖说法'
@@ -178,6 +215,8 @@ export type MaterialKeepReason =
 
 export interface MaterialKeepInput {
   module: string
+  /** 言语各分类（语句表达/逻辑填空/片段阅读）有专门的语句判断题规则；不传则不介入 */
+  category?: string
   /** 这道题挂的材料里最大的一组有多少题 */
   groupSize: number
   qid: string
@@ -206,6 +245,31 @@ export function decideMaterial(input: MaterialKeepInput): { keep: boolean; reaso
     ) {
       return { keep: false, reason: '自含题摘除' }
     }
+  }
+  // 语句判断题摘除也先于组门槛：错挂多发生在文章阅读小组（吉林乙级组 5 题）
+  // 和粘整节的语句表达节里。逻辑填空的两类自含形态分别判定：填词题的空位
+  // 必须就在题干里、且题干不提横线/划线（提了空位可能在文章里，是句中填空，
+  // 不能摘），判断题的选项就是正确/错误。语病判断题的解析也可能引用文段
+  // 措辞，要一并查（同上 fail-safe）。
+  const sentenceStem = SENTENCE_JUDGEMENT_STEM.test(stem)
+  if (
+    (input.category === '语句表达' && sentenceStem) ||
+    (input.category === '逻辑填空' &&
+      (blankVisible(stem) && !/(横线|划线|画线)/.test(stem) || isJudgeOptions(input.optionsHtml))) ||
+    (input.category === '片段阅读' && sentenceStem)
+  ) {
+    const material = plainText(input.materialHtml)
+    const analysis = plainText(input.analysisHtml)
+    const stemAndOptions = stem + plainText(input.optionsHtml)
+    const refersPassage =
+      PASSAGE_WORDS.test(stem) ||
+      PASSAGE_WORDS.test(analysis) ||
+      MATERIAL_DEPENDS.test(stem) ||
+      MATERIAL_DEPENDS.test(analysis)
+    const anchored =
+      stemMentionsMaterial(stemAndOptions, material) ||
+      materialAnchors(input.materialHtml).some((a) => stemAndOptions.includes(a))
+    if (!refersPassage && !anchored) return { keep: false, reason: '语句判断题摘除' }
   }
   if (!isNoiseGroup(module, groupSize)) return { keep: true, reason: '组不大不动' }
   if (module === '言语理解与表达') {
