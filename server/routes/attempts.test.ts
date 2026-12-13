@@ -54,6 +54,9 @@ test('提交作答：题库里的地区、年份冗余进作答，统计和筛�
 
   const res = await post(app, { sessionId: 's1', qid: 'q3', chosen: 'B', timeMs: 1500 })
   assert.equal(res.status, 201)
+  const outcome = (await res.json()) as { attemptCount: number }
+  // 解析页的「已练 N 次」：q3 首次作答
+  assert.equal(outcome.attemptCount, 1)
   const stored = db.prepare('SELECT result, region, year FROM attempts WHERE qid = ?').get('q3') as {
     result: string
     region: string | null
@@ -89,6 +92,8 @@ test('修改已答题的选择：对错重算，第一次的用时保留，超�
   assert.equal(r.status, 200)
   const outcome = await r.json()
   assert.deepEqual([outcome.attempt.chosen, outcome.attempt.result, outcome.attempt.timeMs, outcome.attempt.timedOut], ['B', 'correct', 30000, false])
+  // 改答案不改次数
+  assert.equal(outcome.attemptCount, 1)
   assert.deepEqual({ ...attemptRow('a1') }, { chosen: 'B', answer: 'B', result: 'correct', time_ms: 30000, timed_out: 0 })
   assert.ok(wasNotified(), '修改后应当触发同步')
 

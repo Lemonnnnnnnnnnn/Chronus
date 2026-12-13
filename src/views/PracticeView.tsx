@@ -1016,7 +1016,11 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         >
           {verdict}
         </span>
-        <span className={styles.detail}>{paceText(attempt?.timeMs ?? 0, null)}</span>
+        <span className={styles.detail}>
+          {/* 练过不止一次才标出来；次数与错题本/收藏同口径（临时重练不计） */}
+          {reveal.attemptCount > 1 && `已练 ${reveal.attemptCount} 次 · `}
+          {paceText(attempt?.timeMs ?? 0, null)}
+        </span>
       </div>
 
       <section className={styles.exp}>

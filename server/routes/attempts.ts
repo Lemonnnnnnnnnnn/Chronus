@@ -261,6 +261,10 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const updated = getSession(db, body.sessionId)
     if (!updated) throw new Error('session disappeared mid-request')
 
+    // 解析页的「已练 N 次」：含刚提交的这次；软删、临时重练不计（与错题本/收藏聚合同口径）
+    const attemptCount =
+      row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM attempts WHERE qid = ? AND deleted = 0 AND ephemeral = 0', body.qid)?.n ?? 0
+
     const outcome: AttemptOutcome = {
       attempt: {
         qid: body.qid,
@@ -277,6 +281,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       },
       correct: result === 'correct',
       ...reveal,
+      attemptCount,
       moduleAvgMs,
       session: toSession(db, updated),
     }
@@ -336,6 +341,10 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
     const updated = getSession(db, body.sessionId)
     if (!updated) throw new Error('session disappeared mid-request')
 
+    // 改答案不影响次数，但前端拿这个响应当解析数据用，字段得补齐
+    const attemptCount =
+      row<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM attempts WHERE qid = ? AND deleted = 0 AND ephemeral = 0', body.qid)?.n ?? 0
+
     const outcome: AttemptOutcome = {
       attempt: {
         qid: body.qid,
@@ -352,6 +361,7 @@ export function registerAttempts(api: Hono, deps: ApiDeps): void {
       },
       correct: result === 'correct',
       ...reveal,
+      attemptCount,
       moduleAvgMs: null,
       session: toSession(db, updated),
     }

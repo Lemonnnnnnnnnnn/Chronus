@@ -9,13 +9,14 @@ import type { ApiDeps } from './index'
 // 题库内容不入库（仓库红线）：测试里的题干一律用无信息量的占位文本
 const placeholder = (n: number) => `<p>占位题干${n}：只有结构没有内容</p>`
 
-// 题库是只读库，测试里用按 qid 查表的小假实现替身；q4 有标签但不在表里，模拟已下架的题
+// 题库是只读库，测试里用按 qid 查表的小假实现替身；q4 有标签但不在表里，模拟已下架的题。
+// answer/analysis 给回看解析接口用（练习次数就跟着这个接口出去）
 const BANK_ROWS = new Map(
   [
-    { qid: 'q1', module: '判断推理', category: '逻辑判断', region: '国考', year: 2023, qtype: 'single', stem: placeholder(1), has_image: 0 },
-    { qid: 'q2', module: '判断推理', category: '逻辑判断', region: '国考', year: 2023, qtype: 'single', stem: placeholder(2), has_image: 1 },
-    { qid: 'q3', module: '判断推理', category: '逻辑判断', region: '江苏', year: 2022, qtype: 'single', stem: placeholder(3), has_image: 0 },
-    { qid: 'q5', module: '判断推理', category: '逻辑判断', region: null, year: null, qtype: 'single', stem: placeholder(5), has_image: 0 },
+    { qid: 'q1', module: '判断推理', category: '逻辑判断', region: '国考', year: 2023, qtype: 'single', stem: placeholder(1), has_image: 0, answer: 'B', analysis: '<p>占位解析</p>' },
+    { qid: 'q2', module: '判断推理', category: '逻辑判断', region: '国考', year: 2023, qtype: 'single', stem: placeholder(2), has_image: 1, answer: 'B', analysis: '<p>占位解析</p>' },
+    { qid: 'q3', module: '判断推理', category: '逻辑判断', region: '江苏', year: 2022, qtype: 'single', stem: placeholder(3), has_image: 0, answer: 'B', analysis: '<p>占位解析</p>' },
+    { qid: 'q5', module: '判断推理', category: '逻辑判断', region: null, year: null, qtype: 'single', stem: placeholder(5), has_image: 0, answer: 'B', analysis: '<p>占位解析</p>' },
   ].map((r) => [r.qid, r] as const),
 )
 
@@ -108,4 +109,29 @@ test('同类题：题库没装时给空数组，不报错', async () => {
   const res = await app.request('/questions/q1/similar')
   assert.equal(res.status, 200)
   assert.deepEqual(await res.json(), { items: [] })
+})
+
+test('回看解析：练习次数只数正式作答，临时重练和软删的不计', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const { app } = setup(db)
+
+  // fixture 里 q2 已有 a1、a2 两次正式作答；再加一条临时重练、一条软删的，都不该算进去。
+  // attempts 对 (session, qid) 唯一，s1/s2 里 q2 都占了，另开两个会话放
+  db.exec(`
+    INSERT INTO sessions (id, subject, mode, scope_json, total, status, started_at, updated_at) VALUES
+      ('s3', 'xingce', 'mixed', '{}', 1, 'closed', 3, 3),
+      ('s4', 'xingce', 'mixed', '{}', 1, 'closed', 4, 4);
+    INSERT INTO attempts (id, session_id, qid, seq, subject, module, category, kind, qtype, chosen, answer, result, time_ms, timed_out, answered_at, updated_at, ephemeral) VALUES
+      ('a4', 's3', 'q2', 0, 'xingce', '判断推理', '逻辑判断', 'choice', 'single', 'B', 'B', 'correct', 10000, 0, 400, 400, 1),
+      ('a5', 's4', 'q2', 0, 'xingce', '判断推理', '逻辑判断', 'choice', 'single', 'A', 'B', 'wrong', 10000, 0, 500, 500, 0);
+    UPDATE attempts SET deleted = 1 WHERE id = 'a5';
+  `)
+
+  const res = await app.request('/questions/q2/result')
+  assert.equal(res.status, 200)
+  assert.equal((await res.json() as { attemptCount: number }).attemptCount, 2)
+
+  // 没做过的题没有解析可看
+  assert.equal((await app.request('/questions/q5/result')).status, 403)
 })

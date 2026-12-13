@@ -182,6 +182,10 @@ export function registerQuestions(api: Hono, deps: ApiDeps): void {
     )
     if (!answered) return c.json({ error: 'not_answered' }, 403)
     const reveal = revealQuestion(deps.banks, qid)
-    return reveal ? c.json(reveal) : c.json({ error: 'question_missing' }, 409)
+    if (!reveal) return c.json({ error: 'question_missing' }, 409)
+    // 练习次数和错题本/收藏聚合同一口径：软删的、临时重练的不算
+    const attemptCount =
+      row<{ n: number }>(deps.db, 'SELECT COUNT(*) AS n FROM attempts WHERE qid = ? AND deleted = 0 AND ephemeral = 0', qid)?.n ?? 0
+    return c.json({ ...reveal, attemptCount })
   })
 }
