@@ -199,6 +199,25 @@ export default function RichText({ html, className, field, annotations, onCreate
     }
   }, [annoKey, clean, dismissPreview])
 
+  // 颜色工具条开着时，点它以外的任何地方都收掉。原先只靠 rich 容器的 mouseup
+  // 判断选区是否塌缩，有三种点法关不掉：点已选中的文字——浏览器要等你拖拽，
+  // 塌缩发生在 mouseup 默认动作里（晚于处理器）；点容器外的页面空白——触发不到
+  // 容器的 mouseup；点提交后禁用的选项按钮——Chromium 把 mousedown/mouseup
+  // 一并压掉，只放行 pointerdown。故监听 pointerdown 捕获阶段统一收，
+  // 点工具条自身除外。落点和当时的选区记下来，给 onMouseUp 区分「普通点击」用。
+  const closingClick = useRef<{ x: number; y: number; t: number; sel: string } | null>(null)
+  useEffect(() => {
+    if (!draft) return
+    const close = (e: globalThis.PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-annotation-toolbar]')) return
+      const sel = window.getSelection()
+      closingClick.current = { x: e.clientX, y: e.clientY, t: Date.now(), sel: sel ? sel.toString() : '' }
+      setDraft(null)
+    }
+    document.addEventListener('pointerdown', close, true)
+    return () => document.removeEventListener('pointerdown', close, true)
+  }, [draft])
+
   /** 高亮并写批注：用当前颜色创建，笔记框随后自动弹开 */
   const noteWith = (color: AnnotationColor): void => {
     if (!draft || !onCreate) return
@@ -222,7 +241,7 @@ export default function RichText({ html, className, field, annotations, onCreate
   }
 
   // 划词：松开鼠标时选区落在正文里就弹颜色工具条。原生选区保留着，选完颜色才清
-  const onMouseUp = () => {
+  const onMouseUp = (e: MouseEvent<HTMLDivElement>) => {
     if (!onCreate) {
       setDraft(null)
       return
@@ -232,6 +251,20 @@ export default function RichText({ html, className, field, annotations, onCreate
     const anchor = sel?.anchorNode
     const focus = sel?.focusNode
     if (!sel || sel.isCollapsed || !root || !anchor || !focus || !root.contains(anchor) || !root.contains(focus)) {
+      setDraft(null)
+      return
+    }
+    // 关工具条的那一拍若零位移且选区纹丝未动，就是「点已选中的文字」：选区要到
+    // mouseup 默认动作才塌缩，不拦住的话工具条会先关又弹回来。选区内容变了不算——
+    // 双击选词的第二次抬起也是零位移，但选区已被 mousedown 换成新词。
+    const down = closingClick.current
+    closingClick.current = null
+    if (
+      down &&
+      Date.now() - down.t < 1500 &&
+      Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4 &&
+      sel.toString() === down.sel
+    ) {
       setDraft(null)
       return
     }
@@ -323,6 +356,7 @@ export default function RichText({ html, className, field, annotations, onCreate
         createPortal(
           <div
             className={styles.selToolbar}
+            data-annotation-toolbar=""
             style={{ left: Math.max(8, draft.x - 108), top: Math.max(8, draft.y - 42) }}
             onMouseDown={(e) => e.preventDefault()}
           >
