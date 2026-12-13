@@ -178,8 +178,36 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
   // 已结束的会话里回看时，下一题/回看沿着来源列表走
   // 从列表页进来就沿列表导航，会话没结束也一样——列表里点进来的意图是浏览记录，不是回去改答案
   const libNav = !!libFrom
-  // 临时重练：?back= 带着发起处的地址（来源列表、来源题目的回看或来源小结），答完和退出都回那里；练习本身不进任何记录
-  const drillBack = useMemo(() => new URLSearchParams(ctx ?? '').get('back'), [ctx])
+  // 临时重练：?back= 带着发起处的地址（来源列表、来源题目的回看或来源小结），答完和退出都回那里；练习本身不进任何记录。
+  // ?src=&pos= 记着这道题在来源题组里的位置：结果页的「下一题」沿题组顺序重练下一道（列表进来的回看下一题沿列表走，语义不同，不给这个入口）
+  const drillCtx = useMemo(() => {
+    const p = new URLSearchParams(ctx ?? '')
+    const pos = p.get('pos')
+    return { back: p.get('back'), src: p.get('src'), pos: pos !== null && /^\d+$/.test(pos) ? Number(pos) : null }
+  }, [ctx])
+  const drillBack = drillCtx.back
+  // 「下一题」沿来源题组走，要来源题组的详情（下一道的题号、每题限时）：刚从那儿发起的重练多半还在缓存里，没有就拉一次
+  const [srcDetail, setSrcDetail] = useState<SessionDetail | null>(() => (drillCtx.src ? (sessionCache.get(drillCtx.src) ?? null) : null))
+  useEffect(() => {
+    const src = drillCtx.src
+    if (!src) return
+    const hit = sessionCache.get(src)
+    if (hit) {
+      setSrcDetail(hit)
+      return
+    }
+    let cancelled = false
+    api.get<SessionDetail>(`/api/sessions/${src}`).then(
+      (d) => {
+        sessionCache.set(src, d)
+        if (!cancelled) setSrcDetail(d)
+      },
+      () => {}, // 拉不到（来源组已删、断网）就没有「下一题」，结果页照常
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [drillCtx.src])
   // 小结的出口来源：从记录页（?from=…）点题组进来是回看旧题组，不是刚做完一组题，
   // 小结不摆「再来一组 / 回到首页」，出口回那个记录页。记进 state：逐题回看会转到不带 from 的地址，
   // 回小结时还得记得来处；换一组（组件重挂）才重置
@@ -638,15 +666,38 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
         ? `/practice/${id}/${seq}`
         : `/practice/${id}`)
 
-  /** 临时重练：单题重新计时，不进作答记录。答完给简单结果页，返回/退出都回发起处 */
-  const startDrill = async (qid: string, seconds: number | null) => {
+  /** 临时重练：单题重新计时，不进作答记录。答完给简单结果页，返回/退出都回发起处。
+   *  chain 带上来源题组和位置：结果页的「下一题」沿着题组顺序重练下一道 */
+  const startDrill = async (qid: string, seconds: number | null, chain?: { src: string; pos: number }) => {
     setError(null)
     try {
       const d = await api.post<SessionDetail>('/api/sessions/drill', { qid, seconds })
-      navigate(`/practice/${d.session.id}?back=${encodeURIComponent(navBack())}`)
+      const qs = new URLSearchParams({ back: navBack() })
+      if (chain) {
+        qs.set('src', chain.src)
+        qs.set('pos', String(chain.pos))
+      }
+      navigate(`/practice/${d.session.id}?${qs.toString()}`)
     } catch (err) {
       setError(describeError(err))
     }
+  }
+
+  // 「下一题」的链条：来源题组详情在、位置对得上这道题才可用——直接输网址、旧缓存对不上号都不给按
+  const drillQid = detail?.questions[0]?.qid
+  const drillChainPos =
+    drillCtx.src && drillCtx.pos !== null && srcDetail && drillQid != null && srcDetail.questions[drillCtx.pos]?.qid === drillQid
+      ? drillCtx.pos
+      : null
+  const drillNextMeta = drillChainPos !== null && srcDetail ? (srcDetail.questions[drillChainPos + 1] ?? null) : null
+
+  /** 重练来源题组里的下一道：发起处（?back=）不变，链条往前走一格 */
+  const drillNext = async (): Promise<void> => {
+    if (!drillNextMeta || !srcDetail || drillChainPos === null) return
+    await startDrill(drillNextMeta.qid, drillSeconds(srcDetail.session.limit), {
+      src: srcDetail.session.id,
+      pos: drillChainPos + 1,
+    })
   }
 
   /** 同类题跳解析：去那次作答的回看，地址带 ?back=，看完原路返回 */
@@ -818,7 +869,15 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           attempt={drillAttempt}
           back={drillBack}
           drillId={detail.session.id}
-          onAgain={() => startDrill(detail.questions[0].qid, drillSeconds(detail.session.limit))}
+          // 再练一次沿用当前链条：练完这道还能接着下一道
+          onAgain={() =>
+            startDrill(
+              detail.questions[0].qid,
+              drillSeconds(detail.session.limit),
+              drillChainPos !== null && drillCtx.src ? { src: drillCtx.src, pos: drillChainPos } : undefined,
+            )
+          }
+          onNext={drillNextMeta ? drillNext : undefined}
         />
       )
     }
@@ -840,7 +899,7 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
           const d = await api.post<SessionDetail>('/api/sessions', body)
           navigate(`/practice/${d.session.id}`)
         }}
-        onDrill={(qid) => startDrill(qid, drillSeconds(detail.session.limit))}
+        onDrill={(qid, pos) => startDrill(qid, drillSeconds(detail.session.limit), { src: detail.session.id, pos })}
       />
     )
   }
@@ -940,7 +999,14 @@ export default function PracticeView({ id, seq, ctx }: { id: string; seq?: numbe
                 type="button"
                 className={styles.drillMark}
                 title="临时重练：重新计时做一遍，不进作答记录"
-                onClick={() => void startDrill(question.qid, drillSeconds(detail.session.limit))}
+                onClick={() =>
+                  void startDrill(
+                    question.qid,
+                    drillSeconds(detail.session.limit),
+                    // 列表进来的回看，「下一题」沿列表走、没有同组下一题的语义，不带链条
+                    libNav ? undefined : { src: detail.session.id, pos: index },
+                  )
+                }
               >
                 <RotateCcw size={13} strokeWidth={1.75} aria-hidden />
                 <span>重练</span>
@@ -1279,8 +1345,8 @@ function SessionSummary({
   onAgain: (body: CreateSessionBody) => Promise<void>
   /** 回到某一题（从 0 数） */
   onReview: (index: number) => void
-  /** 行尾「重练」：临时重新计时做一遍这道题，不进作答记录 */
-  onDrill: (qid: string) => Promise<void>
+  /** 行尾「重练」：临时重新计时做一遍这道题，不进作答记录；带上行号（从 0 数），重练完能接着练下一道 */
+  onDrill: (qid: string, pos: number) => Promise<void>
 }) {
   const [againError, setAgainError] = useState<string | null>(null)
   const attempts = Object.values(detail.attempts)
@@ -1394,7 +1460,7 @@ function SessionSummary({
                     type="button"
                     className={styles.reviewDrill}
                     title="临时重练：重新计时做一遍，不进作答记录"
-                    onClick={() => onDrill(q.qid).catch((err: unknown) => setAgainError(describeError(err)))}
+                    onClick={() => onDrill(q.qid, i).catch((err: unknown) => setAgainError(describeError(err)))}
                   >
                     重练
                   </button>
@@ -1414,6 +1480,7 @@ function DrillResult({
   back,
   drillId,
   onAgain,
+  onNext,
 }: {
   /** 这次重练的作答（重练永远单题） */
   attempt: AttemptView
@@ -1422,9 +1489,29 @@ function DrillResult({
   /** 重练会话 id：看解析跳这个会话的回看 */
   drillId: string
   onAgain: () => Promise<void>
+  /** 来源题组里还有下一道时才有：沿题组顺序重练下一道 */
+  onNext?: () => Promise<void>
 }) {
   const [, navigate] = useHashPath()
-  const [againError, setAgainError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  // 键盘：N / 空格 / 回车 下一题；没有下一道就回发起处（和回看里翻到头一个意思）。
+  // 焦点在按钮上时交给浏览器默认行为，免得回车既点了按钮又触发这里
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (target?.closest('input, textarea, select, [contenteditable], button')) return
+      if (onNext && (e.key === 'n' || e.key === 'N' || e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault()
+        onNext().catch((err: unknown) => setActionError(describeError(err)))
+      } else if (!onNext && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault()
+        navigate(back)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [onNext, back, navigate])
   return (
     <Sheet>
       <main className={styles.summary + ' card'}>
@@ -1443,9 +1530,9 @@ function DrillResult({
           </p>
         )}
         <p className={styles.drillNote}>临时重练，不计入作答记录</p>
-        {againError && (
+        {actionError && (
           <p className={styles.againError} role="alert">
-            {againError}
+            {actionError}
           </p>
         )}
         <div className={styles.summaryActions}>
@@ -1462,10 +1549,19 @@ function DrillResult({
           <button
             type="button"
             className={styles.btn}
-            onClick={() => onAgain().catch((err: unknown) => setAgainError(describeError(err)))}
+            onClick={() => onAgain().catch((err: unknown) => setActionError(describeError(err)))}
           >
             再练一次
           </button>
+          {onNext && (
+            <button
+              type="button"
+              className={styles.btn}
+              onClick={() => onNext().catch((err: unknown) => setActionError(describeError(err)))}
+            >
+              下一题 <kbd>N</kbd>
+            </button>
+          )}
         </div>
       </main>
     </Sheet>
