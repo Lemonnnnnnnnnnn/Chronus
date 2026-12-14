@@ -31,7 +31,27 @@ npm run smoke -- --prod      # 打包形态冒烟测试
 两个库，规矩不同（见 `server/db.ts`）：
 
 - 应用库 `openAppDb`：可写，schema 变更走 `server/migrate.ts` 的迁移，新表/新列加在那里。
-- 题库 `openBankDb`：只读打开，只能由导入脚本（`scripts/import-xingce.ts`）或同步下载替换，代码里不许写。
+- 题库 `openBankDb`：应用运行时只读打开、业务代码里不许写；正常由导入脚本（`scripts/import-xingce.ts`）或同步下载替换，源库不在本机需要修坏数据时走 `scripts/` 下的离线补丁脚本就地修补（见下节）。
+
+## 题库数据排障与就地修补
+
+遇到错分类、错挂材料、缺图坏题等题库数据问题时，按以下流程处理（参考 `scripts/patch-bank-taxonomy.ts`、`scripts/patch-bank-callouts.ts`、`scripts/audit-material-noise.ts`）：
+
+1. **只读定位与扩面盘点**：
+   - 从练习页地址 `#/practice/<sessionId>/<seq>` 定位题目：以只读模式查 `data/app.db` 的 `session_questions`（按 `seq` 排序，URL 的 `<seq>` 为 1-based，对应下标 `seq - 1`）拿到 `qid`，再只读查 `data/bank/xingce/xingce.db`。
+   - 遇到错标题先查整套 `paper`：不按五大模块分节的非标准卷（选调生、思维能力测验、基本素质/综合测试等）容易成批串模块；同时排查同类特征（如言语里混入纯数字/全图/`judge` 题、资料分析挂错无关图表或无材料数学题）。
+   - 审计导出只放临时/scratch 目录，**严禁把题干、选项、解析写入仓库脚本、注释、测试或文档**。
+2. **编写离线补丁脚本（不改应用代码）**：
+   - 在 `scripts/` 下写幂等脚本：默认预览输出变更统计，带 `--apply` 才写库；映射表只记 `qid` 与目标字段/动作，目标 `module`/`category` 必须使用库内既有枚举。
+   - 写操作需带 busy 重试（兼容运行中服务的只读连接）；落库前先在 `data/` 下备份 `xingce.db`。
+   - 摘除错挂材料时，必须同步清空 `questions.material` / `material_id`、删 `question_materials` 对应行、清理孤儿 `materials` 行并重算 `has_image`；原材料丢失且无法作答的题置 `broken = 1` 移出练习池。
+3. **刷新版本与校验（否则同步会异常）**：
+   - 写入完成后执行 `VACUUM`（被占用时可跳过），按 `YYYY.MM.DD+<sha256前8位>` 更新库内 `meta` 表的 `version` 与 `built_at`。
+   - **关闭数据库连接后**再读取最终 `xingce.db` 的 `bytes` 与 `sha256`，同步写回 `data/bank/xingce/manifest.json`。
+   - 再次运行预览确认幂等（待变更 0），核对 `meta.version` 与 `manifest.json` 的 `version` / `bytes` / `sha256` 一致。
+4. **同步与生效范围**：
+   - 多设备要生效需运行 `npm run bank:publish` 发布新版本。
+   - 已做过的历史题组在 `data/app.db` 的 `session_questions` 里抄录了组卷当时的 `module`/`category`（见 `server/routes/sessions.ts`），修题库不影响历史快照，只作用于后续新组卷与实时读题库的页面。
 
 ## 测试约定
 
