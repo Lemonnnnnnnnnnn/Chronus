@@ -60,28 +60,72 @@ export function tagsOfMany(db: DatabaseSync, qids: string[]): Map<string, string
   return out
 }
 
+/** 停练标签在 app_settings 里的键前缀：每个标签独立一行，多设备并发操作互不覆盖，删除记录随同步走 */
+const RETIRED_TAG_PREFIX = 'bank.retiredTag:'
+const retiredTagKey = (subject: 'xingce' | 'shenlun', tag: string): string => `${RETIRED_TAG_PREFIX}${subject}:${tag}`
+
+/** 已设为「不再练习」的标签集合（按科目隔离，默认行测） */
+export function retiredTags(db: DatabaseSync, subject: 'xingce' | 'shenlun' = 'xingce'): Set<string> {
+  const prefix = `${RETIRED_TAG_PREFIX}${subject}:`
+  const list = rows<{ key: string }>(
+    db,
+    'SELECT key FROM app_settings WHERE deleted = 0 AND key LIKE ?',
+    `${prefix}%`,
+  )
+  const out = new Set<string>()
+  for (const r of list) {
+    const name = r.key.slice(prefix.length)
+    if (name) out.add(name)
+  }
+  return out
+}
+
+/** 设置或取消一个标签的「不再练习」状态（随 app_settings 跨设备同步） */
+export function setTagRetired(
+  db: DatabaseSync,
+  tag: string,
+  retired: boolean,
+  subject: 'xingce' | 'shenlun' = 'xingce',
+  now: number = Date.now(),
+): { tag: string; retired: boolean; changed: boolean } {
+  const [name] = normalizeTags([tag])
+  if (!name) throw new Error('empty tag')
+  const key = retiredTagKey(subject, name)
+  const prev = row<{ deleted: number }>(db, 'SELECT deleted FROM app_settings WHERE key = ?', key)
+  if (retired) {
+    if (prev && prev.deleted === 0) return { tag: name, retired: true, changed: false }
+    db.prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at, deleted) VALUES (?, ?, ?, 0)').run(key, '1', now)
+    return { tag: name, retired: true, changed: true }
+  }
+  if (!prev || prev.deleted === 1) return { tag: name, retired: false, changed: false }
+  db.prepare('UPDATE app_settings SET deleted = 1, updated_at = ? WHERE key = ? AND deleted = 0').run(now, key)
+  return { tag: name, retired: false, changed: true }
+}
+
 /**
  * 标签条目：一行 = 一个（大类, 名字）组合的使用数。同名标签可以分属不同大类（各自独立），
  * 按科目隔离（默认行测），防止申论标签混入行测的标签管理与筛选。
  */
 export function allTags(db: DatabaseSync, module?: string, subject: 'xingce' | 'shenlun' = 'xingce'): TagInfo[] {
-  if (module !== undefined) {
-    return rows<TagInfo>(
-      db,
-      `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
-         FROM question_tags WHERE deleted = 0 AND subject = ? AND module = ? GROUP BY tag
-        ORDER BY count DESC, tag`,
-      subject,
-      module,
-    )
-  }
-  return rows<TagInfo>(
-    db,
-    `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
-       FROM question_tags WHERE deleted = 0 AND subject = ? GROUP BY tag, module
-      ORDER BY count DESC, tag`,
-    subject,
-  )
+  const retired = retiredTags(db, subject)
+  const list =
+    module !== undefined
+      ? rows<TagInfo>(
+          db,
+          `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
+             FROM question_tags WHERE deleted = 0 AND subject = ? AND module = ? GROUP BY tag
+            ORDER BY count DESC, tag`,
+          subject,
+          module,
+        )
+      : rows<TagInfo>(
+          db,
+          `SELECT tag, module, SUM(CASE WHEN qid = '' THEN 0 ELSE 1 END) AS count
+             FROM question_tags WHERE deleted = 0 AND subject = ? GROUP BY tag, module
+            ORDER BY count DESC, tag`,
+          subject,
+        )
+  return list.map((t) => (retired.has(t.tag) ? { ...t, retired: true } : { ...t }))
 }
 
 /**
@@ -157,6 +201,19 @@ export function renameTag(
       place.run(nextId, r.qid, to, r.subject, module, r.created_at, now)
       renamed++
     }
+    // 若原标签名处于停练状态且改名后不再有其他大类复用原名，将停练状态迁到新名字
+    if (source.length > 0 && retiredTags(db, subject).has(from)) {
+      const stillUsed = row<{ n: number }>(
+        db,
+        'SELECT 1 AS n FROM question_tags WHERE tag = ? AND subject = ? AND deleted = 0 LIMIT 1',
+        from,
+        subject,
+      )
+      if (!stillUsed) {
+        setTagRetired(db, from, false, subject, now)
+        setTagRetired(db, to, true, subject, now)
+      }
+    }
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -167,6 +224,7 @@ export function renameTag(
 
 /**
  * 全局删除一个标签条目：这个科目该大类里所有在用的行软删，留删除记录随同步走。
+ * 若该标签名在这个科目下已没有任何大类条目，同步清理其停练标记。
  */
 export function deleteTag(
   db: DatabaseSync,
@@ -175,12 +233,22 @@ export function deleteTag(
   now: number = Date.now(),
   subject: 'xingce' | 'shenlun' = 'xingce',
 ): number {
-  return Number(
+  const changes = Number(
     db
       .prepare('UPDATE question_tags SET deleted = 1, updated_at = ? WHERE tag = ? AND module = ? AND subject = ? AND deleted = 0')
       .run(now, tag, module, subject)
       .changes,
   )
+  if (changes > 0) {
+    const stillUsed = row<{ n: number }>(
+      db,
+      'SELECT 1 AS n FROM question_tags WHERE tag = ? AND subject = ? AND deleted = 0 LIMIT 1',
+      tag,
+      subject,
+    )
+    if (!stillUsed) setTagRetired(db, tag, false, subject, now)
+  }
+  return changes
 }
 
 /**

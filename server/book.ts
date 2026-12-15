@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { row, rows } from './db'
 import { attemptsById } from './history'
-import { tagsOfMany } from './tags'
+import { retiredTags, tagsOfMany } from './tags'
 import { durationOf } from '../shared/duration'
 import { HIDDEN_QTYPES } from '../shared/types'
 import type { QuestionStatus } from './selection'
@@ -71,18 +71,18 @@ export function questionStatus(db: DatabaseSync, subject: 'xingce' | 'shenlun' =
     if (m.guessed) guessed.add(m.qid)
   }
   const book = new Set([...wrong, ...starred])
-  // 标签是筛选维度：组卷带 tags 范围时用它判断候选题，不影响练习池本身
+  // 标签是筛选维度：组卷带 tags 范围时用它判断候选题；首页组卷还会跳过停练标签命中的题
   const tags = new Map<string, Set<string>>()
   for (const r of rows<{ qid: string; tag: string }>(
     db,
-    'SELECT qid, tag FROM question_tags WHERE deleted = 0 AND subject = ?',
+    "SELECT qid, tag FROM question_tags WHERE deleted = 0 AND subject = ? AND qid != ''",
     subject,
   )) {
     const set = tags.get(r.qid)
     if (set) set.add(r.tag)
     else tags.set(r.qid, new Set([r.tag]))
   }
-  return { seen, wrong, starred, book, guessed, retired, tags }
+  return { seen, wrong, starred, book, guessed, retired, tags, retiredTags: retiredTags(db, subject) }
 }
 
 export function getBookMark(db: DatabaseSync, qid: string): BookMark {

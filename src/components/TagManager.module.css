@@ -114,6 +114,23 @@
   text-decoration: underline;
 }
 
+/* 已在题库管理设为停练的标签小角标：点击跳转题库管理页 */
+.retiredBadge {
+  margin-left: 4px;
+  padding: 1px 4px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.retiredBadge:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .x {
   display: inline-flex;
   align-items: center;

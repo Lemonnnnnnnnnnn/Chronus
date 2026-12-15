@@ -50,6 +50,8 @@ export type Route =
   | { name: 'settings' }
   /** 标签管理：给题打的自由标签统一改名、删除 */
   | { name: 'tags' }
+  /** 题库管理：按标签停练等刷题范围规则 */
+  | { name: 'bank' }
   /** 申论模块各页面：练习、素材、收藏（两层）、作答记录、标签、评分准则、统计 */
   | { name: 'shenlun'; sub: 'practice' | 'materials' | 'starred' | 'history' | 'tags' | 'rubrics' | 'stats'; list?: boolean }
   /** 申论答题与复盘工作台：#/shenlun/work/<qid>?attempt=<id> */
@@ -82,6 +84,7 @@ export function parseRoute(path: string): Route {
   if (head === 'groups' && (seg.length === 1 || seg.length === 2)) return { name: 'groups', picked: second }
   if (head === 'settings' && seg.length === 1) return { name: 'settings' }
   if (head === 'tags' && seg.length === 1) return { name: 'tags' }
+  if (head === 'bank' && seg.length === 1) return { name: 'bank' }
   if (head === 'shenlun') {
     if (seg.length === 1) return { name: 'shenlun', sub: 'practice' }
     if (second === 'materials' && seg.length === 2) return { name: 'shenlun', sub: 'materials' }

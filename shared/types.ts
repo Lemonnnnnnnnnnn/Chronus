@@ -185,6 +185,28 @@ export interface TagInfo {
   /** 标签所属大类（题库一级模块：判断推理、资料分析……）；'' = 未归类，只出现在标签管理里 */
   module: string
   count: number
+  /** 该标签是否已设为「不再练习」（仅影响首页组卷，按科目生效） */
+  retired?: boolean
+}
+
+/** 题库管理页数据：题库概况 + 按标签停练规则 */
+export interface BankManageInfo {
+  subject: Subject
+  bank: {
+    version: string
+    questions: number
+    modules: string[]
+  } | null
+  /** 首页默认练习池当前可用题数（已排除单题停练和停练标签） */
+  pool: { fresh: number; review: number } | null
+  /** 单独标了「不再练习」的题数 */
+  retiredQuestions: number
+  /** 因停练标签被排除的去重题数（仅计题库内可作答单选） */
+  retiredByTagsCount: number
+  /** 已设为「不再练习」的标签名列表 */
+  retiredTags: string[]
+  /** 当前科目全部标签条目（带 retired 状态） */
+  tags: TagInfo[]
 }
 
 /** 范围内某次作答的查询条件。modules / categories / durations 是「或」的关系（多选），几组之间是「且」 */

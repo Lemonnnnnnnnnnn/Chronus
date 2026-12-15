@@ -52,8 +52,13 @@ let cachedOverview: Overview | null = null
 let cachedRecent: AttemptRecord[] | null = null
 let cachedActive: Session[] | null = null
 let cachedGroups: SessionPage | null = null
-// 范围→可出题数的缓存，按查询串存；换题库才清
+// 范围→可出题数的缓存，按查询串存；换题库或调整停练标签时清
 const matchCache = new Map<string, MatchInfo>()
+
+/** 题库管理调整停练标签后清掉首页范围计数缓存，切回首页立刻拿到最新池大小 */
+export function clearHomeMatchCache(): void {
+  matchCache.clear()
+}
 
 /** 题库清单的本地持久化：清单只在换题库时才变（version 变化），冷启动拿它直接渲染「出一组题」的表单，
  *  接口只在后台校版本；首次安装、存不下（隐私模式 / 配额）时退化成等一次接口 */

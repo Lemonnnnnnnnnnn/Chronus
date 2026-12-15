@@ -272,6 +272,16 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
                       {sameEntry(confirming, t) ? '确认删除？' : t.tag}
                     </button>
                     {countView(t)}
+                    {subject === 'xingce' && t.retired && (
+                      <button
+                        type="button"
+                        className={styles.retiredBadge}
+                        title="首页组卷已跳过此标签，点击前往题库管理调整"
+                        onClick={() => navigate('/bank')}
+                      >
+                        停练
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={styles.classify}

@@ -8,6 +8,7 @@ import HistoryView from './views/HistoryView'
 import GroupsView from './views/GroupsView'
 import SettingsView from './views/SettingsView'
 import TagsView from './views/TagsView'
+import BankManageView from './views/BankManageView'
 import HomeView from './views/HomeView'
 import ShenlunPracticeView from './views/ShenlunPracticeView'
 import ShenlunMaterialsView from './views/ShenlunMaterialsView'
@@ -63,6 +64,8 @@ export default function App() {
       return <SettingsView />
     case 'tags':
       return <TagsView subject="xingce" />
+    case 'bank':
+      return <BankManageView />
     case 'shenlun':
       if (route.sub === 'materials') return <ShenlunMaterialsView />
       if (route.sub === 'starred') return <ShenlunLibraryView />

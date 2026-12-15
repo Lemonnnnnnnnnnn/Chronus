@@ -78,9 +78,9 @@ export function registerSessions(api: Hono, deps: ApiDeps): void {
       seconds: body.limit?.seconds ?? null,
     }
     const status = questionStatus(deps.db)
-    // 模拟卷：一套真题按卷面顺序整卷出，排除停练；其余按练习池组卷
+    // 模拟卷：一套真题按卷面顺序整卷出，保证整卷完整（不受停练影响）；其余按练习池组卷
     const qids = scope.paper
-      ? pickPaperQuestions(bank, scope.paper, status.retired)
+      ? pickPaperQuestions(bank, scope.paper)
       : pickQuestions(bank, status, {
           modules: scope.modules,
           categories: scope.categories,

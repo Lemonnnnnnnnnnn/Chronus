@@ -9,8 +9,9 @@ import { openAppDb } from './db'
 import { bookNeighbors, listBook } from './book'
 import { listAttempts } from './history'
 import { pickQuestions, type QuestionStatus } from './selection'
-import { addTag, allTags, classifyTag, deleteTag, normalizeTags, renameTag, setTags, tagsOf, tagsOfMany } from './tags'
+import { addTag, allTags, classifyTag, deleteTag, normalizeTags, renameTag, retiredTags, setTagRetired, setTags, tagsOf, tagsOfMany } from './tags'
 import { applyLines, pendingLines } from './sync/records'
+import { registerBank } from './routes/bank'
 import { registerTags } from './routes/tags'
 import type { ApiDeps } from './routes/index'
 
@@ -533,5 +534,83 @@ test('接口：申论标签管理带 subject 隔离，申论补全查询不按�
   })
   assert.equal(delRes.status, 200)
   assert.deepEqual((await (await app.request('/tags')).json()).tags.map((t: { tag: string }) => t.tag), ['对称'])
+  db.close()
+})
+
+test('停练标签：读写、allTags 标记、改名迁移、删除清理与跨设备同步', () => {
+  const { db } = fixture()
+  setTags(db, 'q1', 'xingce', '判断推理', ['平面拼合'], 1000)
+  setTags(db, 'q2', 'xingce', '判断推理', ['对称'], 1000)
+
+  assert.equal(retiredTags(db).size, 0)
+  const on = setTagRetired(db, '平面拼合', true, 'xingce', 2000)
+  assert.equal(on.changed, true)
+  assert.equal(setTagRetired(db, '平面拼合', true, 'xingce', 2001).changed, false)
+  assert.deepEqual([...retiredTags(db)], ['平面拼合'])
+  assert.equal(allTags(db).find((t) => t.tag === '平面拼合')?.retired, true)
+  assert.equal(allTags(db).find((t) => t.tag === '对称')?.retired, undefined)
+
+  // 同步到另一台设备：通过 app_settings 记录同步过去
+  const other = openAppDb(path.join(mkdtempSync(path.join(tmpdir(), 'chronus-tags-sync-')), 'app.db'))
+  applyLines(other, pendingLines(db, 0))
+  assert.deepEqual([...retiredTags(other)], ['平面拼合'])
+
+  // 改名后停练状态迁到新名
+  renameTag(db, '平面拼合', '仅平移拼合', '判断推理', 3000)
+  assert.deepEqual([...retiredTags(db)], ['仅平移拼合'])
+
+  // 删除标签后同步清理停练标记
+  deleteTag(db, '仅平移拼合', '判断推理', 4000)
+  assert.equal(retiredTags(db).size, 0)
+
+  // 同步删除记录到另一台设备：停练状态也随之取消
+  applyLines(other, pendingLines(db, 2500))
+  assert.equal(retiredTags(other).size, 0)
+
+  other.close()
+  db.close()
+})
+
+test('接口：/bank/manage 与 /bank/retired-tags 切换停练标签并触发同步', async () => {
+  const { db } = fixture()
+  setTags(db, 'q1', 'xingce', '判断推理', ['平面拼合'], 1000)
+  setTags(db, 'q2', 'xingce', '判断推理', ['平面拼合'], 1000)
+  let notified = 0
+  const app = new Hono()
+  const deps = {
+    db,
+    banks: {
+      xingce: { ready: false, info: null },
+      shenlun: { ready: false, info: null },
+    },
+    sync: { notify: () => { notified++ } },
+  } as unknown as ApiDeps
+  registerBank(app, deps)
+
+  const r1 = await (await app.request('/bank/manage')).json()
+  assert.deepEqual(r1.retiredTags, [])
+  assert.equal(r1.retiredByTagsCount, 0)
+
+  const put1 = await app.request('/bank/retired-tags', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tag: '平面拼合', retired: true }),
+  })
+  assert.equal(put1.status, 200)
+  const body1 = await put1.json()
+  assert.deepEqual(body1.retiredTags, ['平面拼合'])
+  assert.equal(body1.retiredByTagsCount, 2)
+  assert.equal(notified, 1)
+
+  const put2 = await app.request('/bank/retired-tags', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tag: '平面拼合', retired: false }),
+  })
+  assert.equal(put2.status, 200)
+  const body2 = await put2.json()
+  assert.deepEqual(body2.retiredTags, [])
+  assert.equal(body2.retiredByTagsCount, 0)
+  assert.equal(notified, 2)
   db.close()
 })

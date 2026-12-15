@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   BookmarkCheck,
   BookOpen,
+  Database,
   FileText,
   FolderKanban,
   History,
@@ -23,6 +24,7 @@ export type Tab =
   | 'starred'
   | 'history'
   | 'tags'
+  | 'bank'
   | 'practice'
   | 'materials'
   | 'rubrics'
@@ -44,6 +46,7 @@ const XINGCE_MAIN: NavItem[] = [
   { name: 'starred', label: '收藏', href: '#/starred', icon: Star },
   { name: 'history', label: '作答记录', href: '#/history', icon: History },
   { name: 'tags', label: '标签', href: '#/tags', icon: Tags },
+  { name: 'bank', label: '题库管理', href: '#/bank', icon: Database },
 ]
 
 /** 申论主导航（三个公共页复用收藏 / 作答记录 / 标签，底层按 subject 严格隔离） */

@@ -55,6 +55,8 @@ export interface QuestionStatus {
   retired: Set<string>
   /** 每道题的标签（qid → 标签集）：组卷带 tags 范围时用来筛候选 */
   tags: Map<string, Set<string>>
+  /** 标了「不再练习」的标签：仅在首页默认练习池（无 source）中跳过命中的题，不影响整套真题 */
+  retiredTags?: Set<string>
 }
 
 export interface PickSource {
@@ -273,18 +275,16 @@ export function countCandidates(src: PickSource, p: ScopeParams): number {
   return src.query<{ n: number }>(`SELECT COUNT(*) AS n FROM questions WHERE ${sql}`, ...args)[0]?.n ?? 0
 }
 
-/** 模拟卷：一套真题按卷面题号顺序出，排除停练和不可作的题（多选、判断不练，见 HIDDEN_QTYPES，卷面会跳题号）。真题练习整卷都出，不管做没做过 */
-export function pickPaperQuestions(src: PickSource, paper: string, retired: Set<string>): string[] {
-  const exclude = retired.size ? ` AND p.qid NOT IN (${[...retired].map(() => '?').join(',')})` : ''
+/** 模拟卷：一套真题按卷面题号顺序整卷出，只排除坏题和多选/判断（见 HIDDEN_QTYPES），不受单题或标签停练影响以保证整卷完整 */
+export function pickPaperQuestions(src: PickSource, paper: string): string[] {
   const hidden = HIDDEN_QTYPES.map(() => '?').join(',')
   const picked = src.query<{ qid: string; seq: number }>(
     `SELECT p.qid, MIN(p.seq) AS seq
        FROM papers p JOIN questions q ON q.qid = p.qid AND q.broken = 0 AND q.qtype NOT IN (${hidden})
-      WHERE p.paper = ?${exclude}
+      WHERE p.paper = ?
       GROUP BY p.qid ORDER BY seq`,
     ...HIDDEN_QTYPES,
     paper,
-    ...retired,
   )
   return picked.map((r) => r.qid)
 }
@@ -303,6 +303,13 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
   )
   const inPool = (qid: string): boolean => {
     if (status.retired.has(qid)) return false
+    // 标签停练仅作用于首页默认练习池（无 source），不影响错题本/收藏重做和整套真题
+    if (!p.source && status.retiredTags?.size) {
+      const mine = status.tags.get(qid)
+      if (mine) {
+        for (const t of status.retiredTags) if (mine.has(t)) return false
+      }
+    }
     // 标签是「或」：任一命中就算。没打标签的题在任何标签筛选下都不出
     if (p.tags?.length) {
       const mine = status.tags.get(qid)

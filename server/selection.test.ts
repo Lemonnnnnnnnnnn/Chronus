@@ -504,6 +504,39 @@ test('多选、判断全系统默认不出（HIDDEN_QTYPES）：不在池里、�
   // 显式点名要 multi 也拿不到：全局规则压过 scope 参数（不支持配置）
   assert.deepEqual(pickQuestions(src, none(), { ...base, qtypes: ['multi'], count: 20 }), [])
   // 整卷也跳过这两类（卷面会跳题号）
-  assert.deepEqual(pickPaperQuestions(src, 'P2', new Set()), [])
+  assert.deepEqual(pickPaperQuestions(src, 'P2'), [])
+  src.db.close()
+})
+
+test('整套真题保证整卷完整：单题停练和标签停练都不跳过', () => {
+  const src = fixture()
+  // P 卷包含 g3, g1, g2, g5, g4, s1, s2, z1（按 seq 排，不含 b1）
+  const full = pickPaperQuestions(src, 'P')
+  assert.equal(full.length, 8)
+  assert.ok(full.includes('g1') && full.includes('s1') && full.includes('z1'))
+  src.db.close()
+})
+
+test('停练标签只跳过首页默认练习池，不影响错题本/收藏重做', () => {
+  const src = fixture()
+  const st: QuestionStatus = {
+    ...status([], ['s1', 's2']),
+    tags: new Map([
+      ['s1', new Set(['平面拼合'])],
+      ['s2', new Set(['一笔画'])],
+      ['z1', new Set(['平面拼合'])],
+    ]),
+    retiredTags: new Set(['平面拼合']),
+  }
+  // 首页默认组卷与 poolSize 跳过打了停练标签的 s1 和 z1
+  const picked = pickQuestions(src, st, { ...base, count: 50 })
+  assert.ok(!picked.includes('s1') && !picked.includes('z1'))
+  assert.ok(picked.includes('s2') && picked.includes('s3'))
+  const size = poolSize(src, st, {})
+  assert.equal(size.fresh + size.review, 10) // 12 题去掉 s1、z1 剩 10 题
+
+  // 错题本重做（有 source）不受停练标签拦截，仍可重做 s1
+  const redoWrong = pickQuestions(src, st, { ...base, source: 'wrong', count: 10 })
+  assert.deepEqual([...redoWrong].sort(), ['s1', 's2'])
   src.db.close()
 })
