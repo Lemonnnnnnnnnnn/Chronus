@@ -7,7 +7,7 @@ import type { BankJob, BankJobState, BankState, BankUpdate, Subject, SyncReport,
 import { getDeviceId, getSyncedAt, getSyncError, pendingCount, runSync, SyncNotConfiguredError, type SyncEngineDeps } from './engine'
 import { createGitHub, GITHUB_TOKEN_NAME, GitHubError, type GitHubClient, type GitHubOptions } from './github'
 import { fetchForGitHub, getGitHubProxy } from './proxy'
-import { installBank, packageBytes, readBankPackage, type BankPackage, type InstallEvent } from './bank'
+import { installBank, pendingDownloadBytes, readBankPackage, type BankPackage, type InstallEvent } from './bank'
 
 /**
  * 同步服务：管触发时机和状态，真正的同步在 engine.ts 里。
@@ -98,10 +98,13 @@ export class SyncService {
         .map((subject) => {
           const installed = this.opts.banks[subject].info
           const pkg = this.packages[subject]
+          const dir = path.join(this.opts.dataDir, 'bank', subject)
           return {
             subject,
             installed,
-            update: pkg && installed?.version !== pkg.version ? { version: pkg.version, questions: pkg.questions, bytes: packageBytes(pkg) } : null,
+            update: pkg && installed?.version !== pkg.version
+              ? { version: pkg.version, questions: pkg.questions, bytes: pendingDownloadBytes(pkg, dir, subject) }
+              : null,
           }
         })
         .filter((b) => b.installed !== null || b.update !== null),
@@ -141,11 +144,12 @@ export class SyncService {
     const pkg = this.packages[subject]
     if (!pkg || !this.token || (this.job && !finished(this.job))) return false
     const now = this.opts.now ?? Date.now
+    const dir = path.join(this.opts.dataDir, 'bank', subject)
     const job: BankJob = {
       subject,
       state: 'connecting',
       received: 0,
-      total: packageBytes(pkg),
+      total: pendingDownloadBytes(pkg, dir, subject),
       message: '',
       startedAt: now(),
       finishedAt: null,
@@ -156,13 +160,14 @@ export class SyncService {
       else if (e.step === 'downloading') {
         job.state = 'downloading'
         job.received = e.received
+        job.total = e.total
       } else if (e.step === 'verifying') job.state = 'verifying'
       else job.state = 'done'
     }
     const bank = this.opts.banks[subject]
     void installBank({
       subject,
-      dir: path.join(this.opts.dataDir, 'bank', subject),
+      dir,
       gh: this.client(this.token),
       pkg,
       on: onEvent,

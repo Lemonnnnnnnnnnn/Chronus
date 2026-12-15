@@ -1,21 +1,24 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { gzipSync } from 'node:zlib'
 import { BANK_MANIFEST_PATH, BankManifestSchema, type BankManifest, type BankPackage } from '../server/sync/bank'
 import { openPack, writePack } from '../server/sync/pack'
 
 /**
  * 把本地题库发布到私有仓库，供其它设备下载。
  *
- *   npm run bank:publish -- [--bank data/bank/xingce] [--repo Lemonnnnnnnnnnn/chronus-data] [--pack-only] [--replace]
+ *   npm run bank:publish -- [--bank data/bank/xingce] [--repo Lemonnnnnnnnnnn/chronus-data] [--pack-only] [--replace] [--full]
  *
  * 做的事：
- *   1. 把 img/ 目录里的图片打成一个图片包 <科目>.imgpack（应用按索引随机读，不用解包）
- *   2. 在仓库里建一个 Release（标签 bank-<科目>-<版本>），上传 <科目>.db 和图片包两个附件
- *      —— 题库文件超过 GitHub 普通文件的 100 MB 上限，只能当附件放
- *   3. 更新仓库里的 bank/manifest.json：版本、Release 标签、各附件的大小和 SHA-256
+ *   1. 把 img/ 目录里的图片打成一个图片包 <科目>.imgpack（没有 img/ 时复用现成图片包）
+ *   2. 将 <科目>.db gzip 压缩为 <科目>.db.gz；若图片包 SHA-256 与远端清单一致且旧 Release 附件仍在，
+ *      默认复用旧 Release 的图片包（加 --full 可强制重新上传）
+ *   3. 在仓库里建一个 Release（标签 bank-<科目>-<版本>），上传本次需要的附件
+ *   4. 更新仓库里的 bank/manifest.json：版本、Release 标签、各附件的大小、压缩方式和 SHA-256
  *
  * 上传用本机登录的 gh 命令行。--pack-only 只做第 1 步，不碰 GitHub。
  * 题库只允许个人使用：仓库必须是私有的，脚本会先确认。
@@ -37,6 +40,7 @@ interface Args {
   repo: string
   packOnly: boolean
   replace: boolean
+  full: boolean
 }
 
 function parseArgs(): Args {
@@ -50,6 +54,7 @@ function parseArgs(): Args {
     repo: get('--repo') ?? 'Lemonnnnnnnnnnn/chronus-data',
     packOnly: argv.includes('--pack-only'),
     replace: argv.includes('--replace'),
+    full: argv.includes('--full'),
   }
 }
 
@@ -176,45 +181,7 @@ async function main(): Promise<void> {
     console.log('写入了 README.md（仓库的首个提交）')
   }
 
-  // ---------- 3. Release ----------
-  const tag = `bank-${subject}-${meta.version.replace(/\+/g, '-')}`
-  const dbBytes = readFileSync(dbFile)
-  const pkg: BankPackage = {
-    version: meta.version,
-    builtAt: new Date().toISOString(),
-    questions: meta.questions,
-    releaseTag: tag,
-    files: {
-      db: { asset: `${subject}.db`, bytes: dbBytes.length, sha256: sha256(dbBytes) },
-      ...(pack
-        ? { images: { asset: `${subject}.imgpack`, bytes: statSync(packFile).size, sha256: pack.sha256, count: pack.count } }
-        : {}),
-    },
-  }
-  if (exists(`releases/tags/${tag}`)) {
-    if (!args.replace) fail(`Release ${tag} 已经存在。同样的版本号不要重复发布；确实要覆盖请加 --replace`)
-    console.log(`删除已有的 Release ${tag}`)
-    gh(['release', 'delete', tag, '--yes', '--repo', args.repo])
-  }
-
-  const assets = pack ? [dbFile, packFile] : [dbFile]
-  console.log(`正在上传 ${mb(dbBytes.length)}${pkg.files.images ? ` + ${mb(pkg.files.images.bytes)}` : ''}…（要看网速，可能要几分钟）`)
-  gh([
-    'release',
-    'create',
-    tag,
-    ...assets,
-    '--repo',
-    args.repo,
-    '--title',
-    `${subject === 'xingce' ? '行测' : '申论'}题库 ${meta.version}`,
-    '--notes',
-    `题库文件${pack ? '和图片包' : ''}，供 Chronus 下载。${meta.questions} 题${pack ? `，图片 ${pack.count} 个` : ''}。`,
-  ])
-  console.log(`Release ${tag} 建好了`)
-
-  // ---------- 4. 清单 ----------
-  // 最后才写清单：附件没传完的话，各台设备不会知道有新版本
+  // 先读远端清单，判断图片包能否复用旧 Release，避免每次修题都重传几十 MB 未变图片
   let manifest: BankManifest = { subjects: {} }
   if (exists(BANK_MANIFEST_PATH)) {
     const raw = api(['-H', 'Accept: application/vnd.github.raw+json', `repos/${owner}/${repo}/contents/${BANK_MANIFEST_PATH}`])
@@ -224,6 +191,97 @@ async function main(): Promise<void> {
       fail(`仓库里的 ${BANK_MANIFEST_PATH} 读不懂，请先检查它再发布`)
     }
   }
+
+  /** 确认某个 Release 里确实还挂着指定附件（防止旧 Release 被手工删掉导致断链） */
+  const hasReleaseAsset = (releaseTag: string, assetName: string): boolean => {
+    try {
+      const rel = JSON.parse(api([`repos/${owner}/${repo}/releases/tags/${releaseTag}`])) as {
+        assets?: Array<{ name?: string }>
+      }
+      return Boolean(rel.assets?.some((a) => a.name === assetName))
+    } catch {
+      return false
+    }
+  }
+
+  // ---------- 3. Release ----------
+  const tag = `bank-${subject}-${meta.version.replace(/\+/g, '-')}`
+  const prevPkg = manifest.subjects[subject]
+  let reusedImagesTag: string | null = null
+  if (pack && !args.full && prevPkg?.files.images) {
+    const prevImg = prevPkg.files.images
+    if (prevImg.sha256 === pack.sha256 && prevImg.bytes === pack.bytes) {
+      const candidateTag = prevImg.releaseTag ?? prevPkg.releaseTag
+      // 若覆盖同一个 Release 标签，旧附件会随删除而消失，不能复用自己
+      if (candidateTag !== tag && hasReleaseAsset(candidateTag, prevImg.asset)) {
+        reusedImagesTag = candidateTag
+        console.log(`图片包未变（SHA-256 一致），复用 Release ${reusedImagesTag} 的附件，跳过 ${mb(pack.bytes)} 上传`)
+      }
+    }
+  }
+
+  const dbRaw = readFileSync(dbFile)
+  const gzStart = Date.now()
+  const dbGz = gzipSync(dbRaw, { level: 6 })
+  console.log(`题库压缩：${mb(dbRaw.length)} → ${mb(dbGz.length)}（用时 ${((Date.now() - gzStart) / 1000).toFixed(1)} 秒）`)
+
+  const pkg: BankPackage = {
+    version: meta.version,
+    builtAt: new Date().toISOString(),
+    questions: meta.questions,
+    releaseTag: tag,
+    files: {
+      db: {
+        asset: `${subject}.db.gz`,
+        bytes: dbGz.length,
+        sha256: sha256(dbGz),
+        encoding: 'gzip',
+      },
+      ...(pack
+        ? {
+            images: {
+              asset: `${subject}.imgpack`,
+              bytes: statSync(packFile).size,
+              sha256: pack.sha256,
+              count: pack.count,
+              ...(reusedImagesTag ? { releaseTag: reusedImagesTag } : {}),
+            },
+          }
+        : {}),
+    },
+  }
+  if (exists(`releases/tags/${tag}`)) {
+    if (!args.replace) fail(`Release ${tag} 已经存在。同样的版本号不要重复发布；确实要覆盖请加 --replace`)
+    console.log(`删除已有的 Release ${tag}`)
+    gh(['release', 'delete', tag, '--yes', '--repo', args.repo])
+  }
+
+  const workDir = mkdtempSync(path.join(tmpdir(), 'chronus-publish-'))
+  const gzFile = path.join(workDir, `${subject}.db.gz`)
+  try {
+    writeFileSync(gzFile, dbGz)
+    const uploadImages = Boolean(pack && !reusedImagesTag)
+    const assets = uploadImages ? [gzFile, packFile] : [gzFile]
+    console.log(`正在上传 ${mb(dbGz.length)}${uploadImages ? ` + ${mb(pack!.bytes)}` : ''}…（要看网速，可能要几分钟）`)
+    gh([
+      'release',
+      'create',
+      tag,
+      ...assets,
+      '--repo',
+      args.repo,
+      '--title',
+      `${subject === 'xingce' ? '行测' : '申论'}题库 ${meta.version}`,
+      '--notes',
+      `题库文件${uploadImages ? '和图片包' : reusedImagesTag ? `（图片包复用 ${reusedImagesTag}）` : ''}，供 Chronus 下载。${meta.questions} 题${pack ? `，图片 ${pack.count} 个` : ''}。`,
+    ])
+    console.log(`Release ${tag} 建好了`)
+  } finally {
+    rmSync(workDir, { recursive: true, force: true })
+  }
+
+  // ---------- 4. 清单 ----------
+  // 最后才写清单：附件没传完的话，各台设备不会知道有新版本
   manifest.subjects[subject] = pkg
   putFile(BANK_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, `${subject} ${meta.version}`)
   console.log(`清单 ${BANK_MANIFEST_PATH} 已更新`)
@@ -231,8 +289,12 @@ async function main(): Promise<void> {
   console.log(`\n完成，用时 ${((Date.now() - started) / 1000).toFixed(0)} 秒`)
   console.log(`  版本   ${pkg.version}`)
   console.log(`  Release ${tag}`)
-  console.log(`  题库   ${mb(pkg.files.db.bytes)}  ${pkg.files.db.sha256}`)
-  if (pkg.files.images) console.log(`  图片包 ${mb(pkg.files.images.bytes)}  ${pkg.files.images.sha256}`)
+  console.log(`  题库   ${mb(pkg.files.db.bytes)} (gzip, 原始 ${mb(dbRaw.length)})  ${pkg.files.db.sha256}`)
+  if (pkg.files.images) {
+    console.log(
+      `  图片包 ${mb(pkg.files.images.bytes)}${reusedImagesTag ? ` (复用 ${reusedImagesTag})` : ''}  ${pkg.files.images.sha256}`,
+    )
+  }
 }
 
 main().catch((err: unknown) => {

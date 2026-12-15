@@ -1,18 +1,20 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, openSync, closeSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { createGunzip } from 'node:zlib'
 import { z } from 'zod'
 import type { Subject } from '../../shared/types'
-import type { GitHubClient } from './github'
+import type { GitHubClient, ReleaseAsset } from './github'
 
 /**
  * 题库包怎么分发。
  *
  * 题库文件超过 GitHub 普通文件 100 MB 的上限，所以放在私有仓库的 Release 附件里：
  *   bank/manifest.json（仓库里的普通文件）—— 每个科目的版本、对应的 Release 标签、各附件的大小和 SHA-256
- *   Release bank-<科目>-<版本>         —— <科目>.db 和 <科目>.imgpack
+ *   Release bank-<科目>-<版本>         —— <科目>.db（或 .db.gz）和 <科目>.imgpack
  * 应用先读清单，版本和本地不一样再去下载；下载完逐个核对大小和 SHA-256，都对上了才替换本地文件。
+ * 图片包未变时可以复用旧 Release 的附件（files.images.releaseTag），本地已有同校验值图片包时直接跳过下载。
  */
 
 export const BANK_MANIFEST_PATH = 'bank/manifest.json'
@@ -20,9 +22,17 @@ export const BANK_MANIFEST_PATH = 'bank/manifest.json'
 const Asset = z.object({
   /** Release 里的附件名 */
   asset: z.string().min(1),
+  /** 附件下载大小（压缩附件为压缩后的传输大小） */
   bytes: z.number().int().positive(),
+  /** 附件 SHA-256（压缩附件为传输字节的校验值） */
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /** 附件所在 Release 标签；省略时使用外层的 pkg.releaseTag，用于复用旧版图片包免重复上传 */
+  releaseTag: z.string().min(1).optional(),
+  /** 附件压缩方式；目前仅支持 gzip，下载时边校验边解压落盘 */
+  encoding: z.literal('gzip').optional(),
 })
+
+export type BankAsset = z.infer<typeof Asset>
 
 export const BankPackageSchema = z.object({
   version: z.string().min(1),
@@ -61,8 +71,38 @@ export async function readBankPackage(gh: GitHubClient, subject: Subject): Promi
   }
 }
 
-/** 整个题库包要下载多少字节 */
+/** 整个题库包名义上的总字节数 */
 export const packageBytes = (pkg: BankPackage): number => pkg.files.db.bytes + (pkg.files.images?.bytes ?? 0)
+
+/** 按 (size, mtimeMs) 缓存本地图片包的 SHA-256，避免 status() 轮询反复读盘 */
+const shaCache = new Map<string, { size: number; mtimeMs: number; sha256: string }>()
+
+/** 本地未压缩文件是否已与目标附件完全一致（大小 + SHA-256） */
+export function isLocalAssetFresh(filePath: string, info: BankAsset, useCache = true): boolean {
+  if (info.encoding) return false
+  let st: ReturnType<typeof statSync>
+  try {
+    st = statSync(filePath)
+  } catch {
+    return false
+  }
+  if (!st.isFile() || st.size !== info.bytes) return false
+  const cached = useCache ? shaCache.get(filePath) : undefined
+  if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) {
+    return cached.sha256 === info.sha256
+  }
+  const digest = createHash('sha256').update(readFileSync(filePath)).digest('hex')
+  shaCache.set(filePath, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
+  return digest === info.sha256
+}
+
+/** 本次更新实际需要下载的字节数：若本地图片包已与目标一致，则跳过图片包 */
+export function pendingDownloadBytes(pkg: BankPackage, dir: string, subject: Subject): number {
+  const images = pkg.files.images
+  if (!images) return pkg.files.db.bytes
+  const imgFile = path.join(dir, `${subject}.imgpack`)
+  return isLocalAssetFresh(imgFile, images, true) ? pkg.files.db.bytes : pkg.files.db.bytes + images.bytes
+}
 
 export type InstallEvent =
   | { step: 'connecting' }
@@ -75,13 +115,14 @@ export type InstallEvent =
 const IDLE_MS = 60_000
 
 /**
- * 下载一个附件到 out，边下边算 SHA-256。
+ * 下载一个附件到 out，边下边算传输字节的 SHA-256；若 encoding 为 gzip 则同步流式解压落盘。
  * 失败时不留半截文件。
  */
 export async function downloadAsset(
   open: (signal: AbortSignal) => Promise<Response>,
   out: string,
   onProgress: (received: number) => void,
+  encoding?: 'gzip',
 ): Promise<{ bytes: number; sha256: string }> {
   const controller = new AbortController()
   let idle: NodeJS.Timeout | undefined
@@ -98,14 +139,56 @@ export async function downloadAsset(
     const hash = createHash('sha256')
     const reader = res.body.getReader()
     let received = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      hash.update(value)
-      received += value.byteLength
-      writeSync(fd, value)
-      onProgress(received)
-      touch()
+
+    if (encoding === 'gzip') {
+      const gunzip = createGunzip()
+      let gunzipErr: Error | null = null
+      const gunzipDone = new Promise<void>((resolve, reject) => {
+        gunzip.on('data', (chunk: Buffer) => {
+          try {
+            if (fd !== null) writeSync(fd, chunk)
+          } catch (err) {
+            const e = err instanceof Error ? err : new Error(String(err))
+            gunzipErr = e
+            gunzip.destroy(e)
+          }
+        })
+        gunzip.on('end', resolve)
+        gunzip.on('error', (err) => {
+          gunzipErr = err
+          reject(err)
+        })
+      })
+      // 避免在 await gunzipDone 前抛错时触发 unhandledRejection
+      gunzipDone.catch(() => {})
+
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (gunzipErr) throw gunzipErr
+          touch()
+          hash.update(value)
+          received += value.byteLength
+          gunzip.write(value)
+          onProgress(received)
+        }
+        gunzip.end()
+        await gunzipDone
+      } catch (err) {
+        gunzip.destroy()
+        throw err
+      }
+    } else {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        touch()
+        hash.update(value)
+        received += value.byteLength
+        writeSync(fd, value)
+        onProgress(received)
+      }
     }
     return { bytes: received, sha256: hash.digest('hex') }
   } catch (err) {
@@ -144,28 +227,47 @@ export interface InstallOptions {
   reload(): void
 }
 
-/** 下载并安装一个科目的题库包。两个文件都下载、核对完才一起换上，中途失败不影响现在能用的题库 */
+/**
+ * 下载并安装一个科目的题库包。待下载文件都核对完才一起换上，中途失败不影响现在能用的题库。
+ * 若本地已有与目标校验值一致的图片包，直接保留本地文件、跳过下载。
+ */
 export async function installBank(opts: InstallOptions): Promise<void> {
   const { subject, dir, pkg } = opts
   mkdirSync(dir, { recursive: true })
   opts.on({ step: 'connecting' })
-  const assets = await opts.gh.releaseAssets(pkg.releaseTag)
+
+  const imgTarget = path.join(dir, `${subject}.imgpack`)
+  // 真正安装前不走缓存，完整核对一次本地图片包的 SHA-256
+  const skipImages = Boolean(pkg.files.images && isLocalAssetFresh(imgTarget, pkg.files.images, false))
+  const kinds: Array<'db' | 'images'> = pkg.files.images && !skipImages ? ['db', 'images'] : ['db']
+
+  const assetsByTag = new Map<string, ReleaseAsset[]>()
+  const getAssets = async (tag: string): Promise<ReleaseAsset[]> => {
+    let list = assetsByTag.get(tag)
+    if (!list) {
+      list = await opts.gh.releaseAssets(tag)
+      assetsByTag.set(tag, list)
+    }
+    return list
+  }
 
   const parts: { db: string; images?: string } = { db: path.join(dir, `${subject}.db.part`) }
-  if (pkg.files.images) parts.images = path.join(dir, `${subject}.imgpack.part`)
-  const total = packageBytes(pkg)
+  if (kinds.includes('images')) parts.images = path.join(dir, `${subject}.imgpack.part`)
+  const total = kinds.reduce((sum, kind) => sum + pkg.files[kind]!.bytes, 0)
   let before = 0
   try {
-    for (const kind of ['db', 'images'] as const) {
-      const info = pkg.files[kind]
-      if (!info) continue
+    for (const kind of kinds) {
+      const info = pkg.files[kind]!
+      const tag = info.releaseTag ?? pkg.releaseTag
+      const assets = await getAssets(tag)
       const part = parts[kind]!
       const asset = assets.find((a) => a.name === info.asset)
-      if (!asset) throw new Error(`Release ${pkg.releaseTag} 里没有附件 ${info.asset}`)
+      if (!asset) throw new Error(`Release ${tag} 里没有附件 ${info.asset}`)
       const r = await downloadAsset(
         (signal) => opts.gh.openAsset(asset.url, signal),
         part,
         (received) => opts.on({ step: 'downloading', file: kind, received: before + received, total }),
+        info.encoding,
       )
       before += info.bytes
       opts.on({ step: 'verifying', file: kind })
@@ -177,7 +279,7 @@ export async function installBank(opts: InstallOptions): Promise<void> {
     opts.on({ step: 'installing' })
     opts.release()
     await replace(parts.db, path.join(dir, `${subject}.db`))
-    if (parts.images) await replace(parts.images, path.join(dir, `${subject}.imgpack`))
+    if (parts.images) await replace(parts.images, imgTarget)
     opts.reload()
     opts.on({ step: 'done', version: pkg.version })
   } catch (err) {

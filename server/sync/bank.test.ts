@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import type { Health, Subject, SyncStatus } from '../../shared/types'
 import { createApp, type ChronusApp } from '../index'
 import { createFileSecretStore } from '../secrets'
@@ -50,13 +51,13 @@ interface Bundle {
 }
 
 /** 做一套题库包：题库文件 + 几张图的图片包 + 清单 */
-async function makeBundle(dir: string, version: string): Promise<Bundle> {
+async function makeBundle(dir: string, version: string, imageSalt = ''): Promise<Bundle> {
   mkdirSync(dir, { recursive: true })
   const db = makeBank(dir, version, 3)
   const img = path.join(dir, 'img')
   mkdirSync(img)
   const imageNames = ['a1b2c3d4.webp', 'formula-00000000000000ff.webp', 'x-y_z.webp']
-  imageNames.forEach((name, i) => writeFileSync(path.join(img, name), `image ${i} ${name}`))
+  imageNames.forEach((name, i) => writeFileSync(path.join(img, name), `image ${i} ${name}${imageSalt}`))
   const packFile = path.join(dir, 'xingce.imgpack')
   const info = writePack(img, imageNames, packFile)
   const images = readFileSync(packFile)
@@ -322,8 +323,8 @@ test('Release 里缺附件、清单写坏了：都说得清，不影响已有的
     assert.equal((await waitJob(h.status)).state, 'done')
     const installed = (await h.status()).bank[0]!.installed?.version
 
-    // 新版本的 Release 少了一个附件
-    const v2 = await makeBundle(path.join(work, 'v2'), '2026.12.06+new')
+    // 新版本的图片包变了，但 Release 少传了图片包附件
+    const v2 = await makeBundle(path.join(work, 'v2'), '2026.12.06+new', '-v2')
     h.gh.putFile(REPO, BANK_MANIFEST_PATH, JSON.stringify(v2.manifest))
     h.gh.addRelease(REPO, v2.tag, [{ name: 'xingce.db', bytes: v2.db }] satisfies FakeAsset[])
     await h.call('POST', '/api/sync/run')
@@ -340,6 +341,96 @@ test('Release 里缺附件、清单写坏了：都说得清，不影响已有的
     assert.equal((await h.status()).bank[0]!.installed?.version, installed)
   } finally {
     await h.close()
+    rmSync(work, { recursive: true, force: true })
+  }
+})
+
+test('gzip 压缩题库与跨 Release 复用图片包：已有同校验图片包跳过下载，全新设备跨 Release 拉齐', async () => {
+  const work = mkdtempSync(path.join(tmpdir(), 'chronus-bundle-'))
+  const existing = harness()
+  const fresh = harness()
+  try {
+    const v1 = await makeBundle(path.join(work, 'v1'), '2026.12.14+old')
+    const v2Db = makeBank(work, '2026.12.15+gz', 5)
+    const v2Gz = gzipSync(v2Db, { level: 6 })
+    const v2Tag = 'bank-xingce-2026-12-15-gz'
+    const v2Manifest: BankManifest = {
+      subjects: {
+        xingce: {
+          version: '2026.12.15+gz',
+          questions: 5,
+          releaseTag: v2Tag,
+          files: {
+            db: { asset: 'xingce.db.gz', bytes: v2Gz.length, sha256: sha256(v2Gz), encoding: 'gzip' },
+            images: {
+              ...v1.manifest.subjects.xingce!.files.images!,
+              releaseTag: v1.tag,
+            },
+          },
+        },
+      },
+    }
+
+    // 1. 已有 v1 的设备升级到 v2：v2 Release 里只上传了 xingce.db.gz，没有重复传图片包
+    publish(existing.gh, v1)
+    assert.equal((await existing.call('PUT', '/api/sync/token', { token: TOKEN })).status, 200)
+    assert.equal((await waitJob(existing.status)).state, 'done')
+
+    existing.gh.putFile(REPO, BANK_MANIFEST_PATH, JSON.stringify(v2Manifest))
+    existing.gh.addRelease(REPO, v2Tag, [{ name: 'xingce.db.gz', bytes: v2Gz }] satisfies FakeAsset[])
+    assert.equal((await existing.call('POST', '/api/sync/run')).status, 200)
+
+    // 本地图片包已命中 SHA-256，更新体积仅算压缩后的 db
+    let s = await existing.status()
+    assert.deepEqual(s.bank[0]!.update, { version: '2026.12.15+gz', questions: 5, bytes: v2Gz.length })
+    assert.equal((await existing.call('POST', '/api/sync/bank/install', { subject: 'xingce' })).status, 200)
+    const job1 = await waitJob(existing.status)
+    assert.equal(job1.state, 'done', job1.message)
+    assert.equal(job1.total, v2Gz.length)
+    s = await existing.status()
+    assert.equal(s.bank[0]!.installed?.version, '2026.12.15+gz')
+    assert.equal(s.bank[0]!.installed?.questions, 5)
+    assert.equal((await image(existing, v1.imageNames[0]!)).status, 200)
+    assert.deepEqual(existing.bankFiles(), ['xingce.db', 'xingce.imgpack'])
+
+    // 2. 全新设备直接装 v2：db 来自 v2Tag（gzip 解压），images 跨 Release 从 v1.tag 下载
+    fresh.gh.addRelease(REPO, v1.tag, [{ name: 'xingce.imgpack', bytes: v1.images }])
+    fresh.gh.addRelease(REPO, v2Tag, [{ name: 'xingce.db.gz', bytes: v2Gz }])
+    fresh.gh.putFile(REPO, BANK_MANIFEST_PATH, JSON.stringify(v2Manifest))
+    assert.equal((await fresh.call('PUT', '/api/sync/token', { token: TOKEN })).status, 200)
+    const job2 = await waitJob(fresh.status)
+    assert.equal(job2.state, 'done', job2.message)
+    assert.equal(job2.total, v2Gz.length + v1.images.length)
+    assert.equal((await fresh.status()).bank[0]!.installed?.version, '2026.12.15+gz')
+    assert.equal((await image(fresh, v1.imageNames[1]!)).status, 200)
+
+    // 3. 损坏的 gzip 附件：即使大小和 SHA-256 与清单一致，解压失败也会中止且保留旧库
+    const corrupt = Buffer.from('not-a-valid-gzip-stream')
+    const badTag = 'bank-xingce-2026-12-16-bad'
+    const badManifest: BankManifest = {
+      subjects: {
+        xingce: {
+          version: '2026.12.16+bad',
+          questions: 5,
+          releaseTag: badTag,
+          files: {
+            db: { asset: 'xingce.db.gz', bytes: corrupt.length, sha256: sha256(corrupt), encoding: 'gzip' },
+            images: { ...v1.manifest.subjects.xingce!.files.images!, releaseTag: v1.tag },
+          },
+        },
+      },
+    }
+    existing.gh.putFile(REPO, BANK_MANIFEST_PATH, JSON.stringify(badManifest))
+    existing.gh.addRelease(REPO, badTag, [{ name: 'xingce.db.gz', bytes: corrupt }])
+    assert.equal((await existing.call('POST', '/api/sync/run')).status, 200)
+    assert.equal((await existing.call('POST', '/api/sync/bank/install', { subject: 'xingce' })).status, 200)
+    const badJob = await waitJob(existing.status)
+    assert.equal(badJob.state, 'error')
+    assert.equal((await existing.status()).bank[0]!.installed?.version, '2026.12.15+gz')
+    assert.deepEqual(existing.bankFiles(), ['xingce.db', 'xingce.imgpack'])
+  } finally {
+    await existing.close()
+    await fresh.close()
     rmSync(work, { recursive: true, force: true })
   }
 })
