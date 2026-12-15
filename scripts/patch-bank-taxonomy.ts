@@ -28,6 +28,8 @@ interface PatchItem {
   category?: string
   /** 摘除错挂的材料（清空 material / material_id、删 question_materials 并重算 has_image） */
   stripMaterial?: boolean
+  /** 补挂同库已有材料（填回 material / material_id、写 question_materials 并重算 has_image） */
+  attachMaterialId?: string
   /** 原材料已丢失、无法作答，标记 broken = 1 移出练习池 */
   markBroken?: boolean
 }
@@ -169,6 +171,35 @@ const PATCHES: Record<string, PatchItem> = {
   '1689212': { stripMaterial: true, markBroken: true },
   '2042008': { stripMaterial: true, markBroken: true },
   '2379900': { stripMaterial: true, markBroken: true },
+
+  // === 6. 判断推理内部错标与错挂同卷逻辑材料 ===
+  // 图形推理误标 -> 类比推理（4 题，其中 2 题同步摘除错挂材料）
+  '2136646': { module: '判断推理', category: '类比推理' },
+  '2719360': { module: '判断推理', category: '类比推理', stripMaterial: true },
+  '19181455': { module: '判断推理', category: '类比推理', stripMaterial: true },
+  '10297112': { module: '判断推理', category: '类比推理' },
+  // 图形推理误标 -> 逻辑判断（7 题）
+  '2139584': { module: '判断推理', category: '逻辑判断' },
+  '2274493': { module: '判断推理', category: '逻辑判断' },
+  '2444754': { module: '判断推理', category: '逻辑判断' },
+  '2453043': { module: '判断推理', category: '逻辑判断' },
+  '5430364': { module: '判断推理', category: '逻辑判断' },
+  '16070201': { module: '判断推理', category: '逻辑判断' },
+  '14143246': { module: '判断推理', category: '逻辑判断' },
+  // 逻辑判断误标 -> 类比推理（3 题，其中 1 题同步摘除错挂材料）
+  '2033822': { module: '判断推理', category: '类比推理', stripMaterial: true },
+  '2042716': { module: '判断推理', category: '类比推理' },
+  '2184718': { module: '判断推理', category: '类比推理' },
+  // 分类正确但错挂同卷逻辑材料（3 题）
+  '2172468': { stripMaterial: true },
+  '2050480': { stripMaterial: true },
+  '2452767': { stripMaterial: true },
+
+  // === 7. 2024 吉林省考同卷言语篇章材料错位 ===
+  // 独立语用题错挂同卷篇章材料（1 题）
+  '19181358': { module: '言语理解与表达', category: '语句表达', stripMaterial: true },
+  // 同卷篇章阅读小题漏挂对应材料（1 题）
+  '19181431': { attachMaterialId: 'Mcd99a4182b12f9' },
 }
 
 interface Args {
@@ -189,6 +220,7 @@ interface QuestionRow {
   qid: string
   module: string
   category: string
+  kadian: string | null
   material: string | null
   material_id: string | null
   stem: string
@@ -220,10 +252,20 @@ function main() {
 
   const qids = Object.keys(PATCHES)
   const select = db.prepare(
-    'SELECT qid, module, category, material, material_id, stem, options, analysis, has_image, broken FROM questions WHERE qid = ?',
+    'SELECT qid, module, category, kadian, material, material_id, stem, options, analysis, has_image, broken FROM questions WHERE qid = ?',
   )
+  const selectMat = db.prepare('SELECT body FROM materials WHERE mid = ?')
 
-  const plan: Array<{ row: QuestionRow; patch: PatchItem; nextModule: string; nextCategory: string; nextBroken: number; clearMat: boolean }> = []
+  const plan: Array<{
+    row: QuestionRow
+    patch: PatchItem
+    nextModule: string
+    nextCategory: string
+    nextKadian: string | null
+    nextBroken: number
+    clearMat: boolean
+    attachMat: { mid: string; body: string } | null
+  }> = []
   const missing: string[] = []
   const unchanged: string[] = []
 
@@ -236,36 +278,52 @@ function main() {
     const patch = PATCHES[qid]
     const nextModule = patch.module ?? row.module
     const nextCategory = patch.category ?? row.category
+    // 若 kadian 只是旧 category 的镜像且本次改了 category，一并同步避免残留旧类目
+    const nextKadian =
+      nextCategory !== row.category && row.kadian === row.category ? nextCategory : row.kadian
     const nextBroken = patch.markBroken ? 1 : row.broken
     const clearMat = Boolean(patch.stripMaterial && (row.material || row.material_id))
+    let attachMat: { mid: string; body: string } | null = null
+    if (patch.attachMaterialId && (row.material_id !== patch.attachMaterialId || !row.material)) {
+      const m = selectMat.get(patch.attachMaterialId) as { body?: string } | undefined
+      if (!m?.body) {
+        throw new Error(`补挂材料失败：materials 表不存在 ${patch.attachMaterialId}（qid=${qid}）`)
+      }
+      attachMat = { mid: patch.attachMaterialId, body: m.body }
+    }
     const changed =
       nextModule !== row.module ||
       nextCategory !== row.category ||
       nextBroken !== row.broken ||
-      clearMat
+      clearMat ||
+      attachMat !== null
     if (!changed) {
       unchanged.push(qid)
       continue
     }
-    plan.push({ row, patch, nextModule, nextCategory, nextBroken, clearMat })
+    plan.push({ row, patch, nextModule, nextCategory, nextKadian, nextBroken, clearMat, attachMat })
   }
 
   // 按「旧模块 → 新模块」汇总
   const transitions = new Map<string, number>()
   let stripCount = 0
+  let attachCount = 0
   let brokenCount = 0
   for (const p of plan) {
     const key =
       p.nextModule !== p.row.module || p.nextCategory !== p.row.category
         ? `${p.row.module}/${p.row.category} → ${p.nextModule}/${p.nextCategory}`
-        : `${p.row.module}/${p.row.category}（仅清材料/标缺图）`
+        : p.attachMat
+          ? `${p.row.module}/${p.row.category}（补挂材料）`
+          : `${p.row.module}/${p.row.category}（仅清材料/标缺图）`
     transitions.set(key, (transitions.get(key) ?? 0) + 1)
     if (p.clearMat) stripCount++
+    if (p.attachMat) attachCount++
     if (p.nextBroken !== p.row.broken) brokenCount++
   }
 
   console.log(`${apply ? '准备写入' : '预览'}：补丁总数 ${qids.length}，待变更 ${plan.length}，已一致 ${unchanged.length}，库中缺失 ${missing.length}`)
-  console.log(`  其中摘除错挂材料 ${stripCount} 题，标记 broken ${brokenCount} 题`)
+  console.log(`  其中摘除错挂材料 ${stripCount} 题，补挂材料 ${attachCount} 题，标记 broken ${brokenCount} 题`)
   for (const [k, n] of [...transitions.entries()].sort((a, b) => b[1] - a[1])) {
     console.log(`  ${String(n).padStart(3)} 题 | ${k}`)
   }
@@ -284,12 +342,16 @@ function main() {
   }
 
   const updateFull = db.prepare(
-    'UPDATE questions SET module = ?, category = ?, material = NULL, material_id = NULL, has_image = ?, broken = ? WHERE qid = ?',
+    'UPDATE questions SET module = ?, category = ?, kadian = ?, material = NULL, material_id = NULL, has_image = ?, broken = ? WHERE qid = ?',
+  )
+  const updateAttach = db.prepare(
+    'UPDATE questions SET module = ?, category = ?, kadian = ?, material = ?, material_id = ?, has_image = ?, broken = ? WHERE qid = ?',
   )
   const updateTaxonomy = db.prepare(
-    'UPDATE questions SET module = ?, category = ?, broken = ? WHERE qid = ?',
+    'UPDATE questions SET module = ?, category = ?, kadian = ?, broken = ? WHERE qid = ?',
   )
   const unlinkMat = db.prepare('DELETE FROM question_materials WHERE qid = ?')
+  const linkMat = db.prepare('INSERT OR REPLACE INTO question_materials (qid, mid, seq) VALUES (?, ?, 0)')
 
   db.exec('BEGIN')
   try {
@@ -297,12 +359,27 @@ function main() {
       if (p.clearMat) {
         const hasImage = /<img\b/i.test(p.row.stem + (p.row.analysis ?? '') + p.row.options) ? 1 : 0
         runWithRetry(() => {
-          updateFull.run(p.nextModule, p.nextCategory, hasImage, p.nextBroken, p.row.qid)
+          updateFull.run(p.nextModule, p.nextCategory, p.nextKadian, hasImage, p.nextBroken, p.row.qid)
           unlinkMat.run(p.row.qid)
+        })
+      } else if (p.attachMat) {
+        const hasImage = /<img\b/i.test(p.attachMat.body + p.row.stem + (p.row.analysis ?? '') + p.row.options) ? 1 : 0
+        runWithRetry(() => {
+          updateAttach.run(
+            p.nextModule,
+            p.nextCategory,
+            p.nextKadian,
+            p.attachMat!.body,
+            p.attachMat!.mid,
+            hasImage,
+            p.nextBroken,
+            p.row.qid,
+          )
+          linkMat.run(p.row.qid, p.attachMat!.mid)
         })
       } else {
         runWithRetry(() => {
-          updateTaxonomy.run(p.nextModule, p.nextCategory, p.nextBroken, p.row.qid)
+          updateTaxonomy.run(p.nextModule, p.nextCategory, p.nextKadian, p.nextBroken, p.row.qid)
         })
       }
     }
