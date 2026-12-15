@@ -192,31 +192,71 @@ async function main(): Promise<void> {
     }
   }
 
-  /** 确认某个 Release 里确实还挂着指定附件（防止旧 Release 被手工删掉导致断链） */
+  /** 查指定标签对应的 Release（含中断残留的 Draft，/releases/tags/ 查不到 Draft） */
+  const findRelease = (releaseTag: string): { id: number; draft: boolean } | null => {
+    try {
+      const list = JSON.parse(api([`repos/${owner}/${repo}/releases?per_page=30`])) as Array<{
+        id: number
+        tag_name: string
+        draft: boolean
+      }>
+      const hit = list.find((r) => r.tag_name === releaseTag)
+      return hit ? { id: hit.id, draft: hit.draft } : null
+    } catch {
+      return null
+    }
+  }
+
+  /** 确认某个已发布 Release 里确实还挂着指定附件（防止旧 Release 被手工删掉导致断链） */
   const hasReleaseAsset = (releaseTag: string, assetName: string): boolean => {
     try {
       const rel = JSON.parse(api([`repos/${owner}/${repo}/releases/tags/${releaseTag}`])) as {
+        draft?: boolean
         assets?: Array<{ name?: string }>
       }
-      return Boolean(rel.assets?.some((a) => a.name === assetName))
+      return !rel.draft && Boolean(rel.assets?.some((a) => a.name === assetName))
     } catch {
       return false
     }
   }
 
+  /** 按当前与历史 manifest 寻找可复用的同校验图片包 Release（排除即将覆盖的 currentTag） */
+  const findReusableImagesTag = (currentTag: string, target: { sha256: string; bytes: number }): string | null => {
+    const check = (pkg: BankPackage | undefined): string | null => {
+      const img = pkg?.files.images
+      if (!img || img.sha256 !== target.sha256 || img.bytes !== target.bytes) return null
+      const candidate = img.releaseTag ?? pkg.releaseTag
+      if (candidate === currentTag) return null
+      return hasReleaseAsset(candidate, img.asset) ? candidate : null
+    }
+    const direct = check(manifest.subjects[subject])
+    if (direct) return direct
+    // --replace 覆盖同标签时，当前清单指向自己，回溯最近几版历史清单即可找到更早的同校验图片包
+    try {
+      const commits = JSON.parse(api([`repos/${owner}/${repo}/commits?path=${BANK_MANIFEST_PATH}&per_page=5`])) as Array<{ sha: string }>
+      for (const c of commits.slice(1)) {
+        try {
+          const raw = api(['-H', 'Accept: application/vnd.github.raw+json', `repos/${owner}/${repo}/contents/${BANK_MANIFEST_PATH}?ref=${c.sha}`])
+          const parsed = BankManifestSchema.parse(JSON.parse(raw))
+          const hit = check(parsed.subjects[subject])
+          if (hit) return hit
+        } catch {
+          /* 历史清单格式不同或读不到，继续往前找 */
+        }
+      }
+    } catch {
+      /* 忽略历史查询失败，回退为本次上传 */
+    }
+    return null
+  }
+
   // ---------- 3. Release ----------
   const tag = `bank-${subject}-${meta.version.replace(/\+/g, '-')}`
-  const prevPkg = manifest.subjects[subject]
   let reusedImagesTag: string | null = null
-  if (pack && !args.full && prevPkg?.files.images) {
-    const prevImg = prevPkg.files.images
-    if (prevImg.sha256 === pack.sha256 && prevImg.bytes === pack.bytes) {
-      const candidateTag = prevImg.releaseTag ?? prevPkg.releaseTag
-      // 若覆盖同一个 Release 标签，旧附件会随删除而消失，不能复用自己
-      if (candidateTag !== tag && hasReleaseAsset(candidateTag, prevImg.asset)) {
-        reusedImagesTag = candidateTag
-        console.log(`图片包未变（SHA-256 一致），复用 Release ${reusedImagesTag} 的附件，跳过 ${mb(pack.bytes)} 上传`)
-      }
+  if (pack && !args.full) {
+    reusedImagesTag = findReusableImagesTag(tag, pack)
+    if (reusedImagesTag) {
+      console.log(`图片包未变（SHA-256 一致），复用 Release ${reusedImagesTag} 的附件，跳过 ${mb(pack.bytes)} 上传`)
     }
   }
 
@@ -250,10 +290,18 @@ async function main(): Promise<void> {
         : {}),
     },
   }
-  if (exists(`releases/tags/${tag}`)) {
-    if (!args.replace) fail(`Release ${tag} 已经存在。同样的版本号不要重复发布；确实要覆盖请加 --replace`)
-    console.log(`删除已有的 Release ${tag}`)
-    gh(['release', 'delete', tag, '--yes', '--repo', args.repo])
+  const existingRel = findRelease(tag)
+  if (existingRel) {
+    if (!args.replace && !existingRel.draft) {
+      fail(`Release ${tag} 已经存在。同样的版本号不要重复发布；确实要覆盖请加 --replace`)
+    }
+    console.log(`删除已有的${existingRel.draft ? '草稿 ' : ''}Release ${tag}`)
+    api(['-X', 'DELETE', `repos/${owner}/${repo}/releases/${existingRel.id}`])
+    try {
+      api(['-X', 'DELETE', `repos/${owner}/${repo}/git/refs/tags/${tag}`])
+    } catch {
+      /* Draft 可能还没创建对应 git tag */
+    }
   }
 
   const workDir = mkdtempSync(path.join(tmpdir(), 'chronus-publish-'))
