@@ -200,6 +200,13 @@ const PATCHES: Record<string, PatchItem> = {
   '19181358': { module: '言语理解与表达', category: '语句表达', stripMaterial: true },
   // 同卷篇章阅读小题漏挂对应材料（1 题）
   '19181431': { attachMaterialId: 'Mcd99a4182b12f9' },
+
+  // === 8. 2022 北京市考常识「一料多题」材料多挂 ===
+  // 同卷常识材料标注只覆盖 4 题，源库却把另 3 道独立常识题也挂到了它上面；
+  // 属于该组的 4 题保留不动，这 3 题摘除材料（题目本身完好：不改分类、不标 broken）
+  '4652189': { stripMaterial: true },
+  '4652215': { stripMaterial: true },
+  '4652220': { stripMaterial: true },
 }
 
 interface Args {
