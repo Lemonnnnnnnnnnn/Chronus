@@ -101,7 +101,7 @@ test('只出资料分析、题量小于一组时，宁少不拆', () => {
   src.db.close()
 })
 
-test('没做过的先出；做过的题只有还在习题本里的才会再出', () => {
+test('做过的题只有还在习题本里才会再出，且和没做过的一起混出', () => {
   const src = fixture()
   // 做过的散题不在习题本里：没做过的只剩两个材料组。3 个位置正好装下判断推理的整组，
   // 资料分析的 5 题组装不下也不拆
@@ -115,9 +115,10 @@ test('没做过的先出；做过的题只有还在习题本里的才会再出',
   const review = pickQuestions(src, status(['s1', 's2', 's3', 'z1', 'h1', 'h2', 'h3'], ['s2']), { ...base, count: 1 })
   assert.deepEqual(review, ['s2'])
 
-  // 没做过的够用时（8 题装下两个整组），不出习题本里做过的 s2
-  const enough = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], ['s2']), { ...base, count: 8 })
-  assert.deepEqual([...enough].sort(), ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3'])
+  // 不再「新题优先」：习题本里的 s2 和没做过的两个整组混在一个池子里，
+  // 题量给足（9）时一起出
+  const mixed = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], ['s2']), { ...base, count: 9 })
+  assert.deepEqual([...mixed].sort(), ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3', 's2'])
   src.db.close()
 })
 
@@ -142,9 +143,9 @@ test('蒙对的题留在练习池里：做过又不在习题本，标了蒙对�
     [...pickQuestions(src, status(ALL, [], [], ['g2']), { ...base, count: 50 })].sort(),
     ['g1', 'g2', 'g3', 'g4', 'g5'],
   )
-  // 没做过的够用时（8 题装下两个整组），蒙对的排在后面不出
-  const guessedBehind = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], [], [], ['s2']), { ...base, count: 8 })
-  assert.deepEqual([...guessedBehind].sort(), ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3'])
+  // 蒙对的题和没做过的不分层：9 题全出（两个整组 + 蒙对的 s2）
+  const guessedTogether = pickQuestions(src, status(['s1', 's2', 's3', 'z1'], [], [], ['s2']), { ...base, count: 9 })
+  assert.deepEqual([...guessedTogether].sort(), ['g1', 'g2', 'g3', 'g4', 'g5', 'h1', 'h2', 'h3', 's2'])
   src.db.close()
 })
 
@@ -343,20 +344,20 @@ test('组的总量填不满题量：组有多少装多少，散题垫底', () =>
   src.db.close()
 })
 
-test('分层优先于散题垫底：fresh 层的散题排在 review 层的组前面', () => {
+test('不分层后组优先与散题垫底照样成立：review 的组在前，fresh 散题垫底', () => {
   const src = bareFixture()
   src.put(['r1', 'r2', 'r3', 'r4'], 'R1')
   src.put(['u1', 'u2', 'u3'], null, '资料分析', '综合')
-  // R1 全做过、r1 在习题本里 → review 层；u1..u3 没做过 → fresh 层
+  // R1 全做过、r1 在习题本里；u1..u3 没做过：合并成一个池子装题
   const picked = pickQuestions(src, status(['r1', 'r2', 'r3', 'r4'], ['r1']), {
     ...base,
     count: 8,
     modules: ['资料分析'],
   })
-  // 池里一共 7 题：fresh 散题整体在前，review 的 R1 整组在后、不拆开
+  // 池里一共 7 题：定向资料分析的组优先装不变（凑不满 8 取 R1 整组），散题垫底
   assert.equal(picked.length, 7)
-  assert.deepEqual([...picked.slice(0, 3)].sort(), ['u1', 'u2', 'u3'])
-  assert.deepEqual(picked.slice(3), ['r1', 'r2', 'r3', 'r4'])
+  assert.deepEqual(picked.slice(0, 4), ['r1', 'r2', 'r3', 'r4'])
+  assert.deepEqual([...picked.slice(4)].sort(), ['u1', 'u2', 'u3'])
   src.db.close()
 })
 

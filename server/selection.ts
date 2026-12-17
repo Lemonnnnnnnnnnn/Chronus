@@ -16,7 +16,8 @@ import { HIDDEN_QTYPES, type SessionMode } from '../shared/types'
  *   - 其他范围（混合练习、定向其他模块）：所有单元随机抽、按题量贪心装满——材料组
  *     抽到就整组进（「随机到组题则做组题」），但不优先、不凑满、不轮转地区、散题不垫底，
  *     抽到什么是什么，各模块比例大致随池子构成
- *   - 没做过的先装；装不满才用收藏/错题里做过的
+ *   - 没做过的和收藏/错题/蒙对里的题混在一个池子里随机抽，不分先后：错题回顾
+ *     不必等到新题刷完才开始（池子构成本身不变，见 poolUnits）
  */
 export interface PickParams extends ScopeParams {
   /** 只出某个集合里的题；不填是默认的练习池 */
@@ -74,9 +75,9 @@ export interface Unit {
   qids: string[]
   /** 组的主体地区：组内题数最多的地区，选多组时用它打散；散题就是自己所在的地区 */
   region: string
-  /** 组里有没做过的题 */
+  /** 组里有没做过的题；决定该单元是否在默认练习池里（fresh 或 review 才在） */
   fresh: boolean
-  /** 组里有习题本里的题 */
+  /** 组里有习题本/蒙对里的题；供 poolSize 汇报池子构成用 */
   review: boolean
 }
 
@@ -290,12 +291,12 @@ export function pickPaperQuestions(src: PickSource, paper: string): string[] {
 }
 
 /**
- * 练习池里的题归成的单元，由先出到后出排成几层：
- *   默认练习池：[没做过的]，[做过的、但还在习题本或蒙对里的]
- *   source = 'book'：[习题本里的全部]
+ * 练习池里的题归成的单元（不排先后层次，做没做过只体现在 fresh/review 标记上）：
+ *   默认练习池：没做过的单元 + 还在习题本或蒙对里的单元；做过又两边都不在的不在池里
+ *   source = 'book' / 'wrong' / 'starred'：只返回对应集合里的单元
  * 所有模块的题都按材料归成单元（>= MIN_GROUP）；池内不足 MIN_GROUP 的材料题按散题处理。
  */
-function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[][] {
+function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' }): Unit[] {
   const { sql, args } = scopeWhere(p)
   const all = src.query<Candidate>(
     `SELECT qid, module, material_id AS materialId, region FROM questions WHERE ${sql}`,
@@ -318,7 +319,7 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
     if (p.source === 'wrong') return status.wrong.has(qid)
     if (p.source === 'starred') return status.starred.has(qid)
     if (p.source === 'book') return status.book.has(qid)
-    // 默认练习池：没做过的题 + 收藏和错题本里的题。做没做过的分层在下面决定
+    // 默认练习池：没做过的题 + 收藏和错题本/蒙对里的题。做没做过的只用来打 fresh/review 标记
     return true
   }
 
@@ -369,12 +370,13 @@ function poolUnits(src: PickSource, status: QuestionStatus, p: ScopeParams & { s
   }
   for (const qid of standalone) units.push(unit([qid], regionOf.get(qid) ?? ''))
 
-  if (p.source) return [units]
-  return [units.filter((u) => u.fresh), units.filter((u) => !u.fresh && u.review)]
+  if (p.source) return units
+  // 做过又两边都不在（没进习题本、没标蒙对）的单元从池里去掉
+  return units.filter((u) => u.fresh || u.review)
 }
 
 export function pickQuestions(src: PickSource, status: QuestionStatus, params: PickParams): string[] {
-  const tiers = poolUnits(src, status, params)
+  const units = poolUnits(src, status, params)
 
   // 组优先逻辑（组优先装、精确凑满、地区轮转、散题垫底）只在定向资料分析时启用：
   // scope.modules 非空且全为资料分析。其他范围混合随机抽（fillMixed），
@@ -382,16 +384,8 @@ export function pickQuestions(src: PickSource, status: QuestionStatus, params: P
   const targeted =
     params.modules !== undefined && params.modules.length > 0 && params.modules.every((m) => m === GROUP_MODULE)
 
-  // 逐层装题：fresh 层整体在 review 层前面（分层语义两种模式都保留——
-  // fresh 的散题排在 review 的组前面是允许的）
-  const ordered: Unit[] = []
-  let used = 0
-  for (const tier of tiers) {
-    if (used >= params.count) break
-    const got = targeted ? fillTier(tier, params.count - used) : fillMixed(tier, params.count - used)
-    ordered.push(...got)
-    used += sizeOf(got)
-  }
+  // 一个池子整体装题：没做过的和习题本/蒙对里做过的随机混出，不再「新题优先」
+  const ordered = targeted ? fillTier(units, params.count) : fillMixed(units, params.count)
 
   // 组内恢复原来的先后顺序：按在试卷里的题号，没有记录就按题目 id
   const chosen = ordered.flatMap((u) => u.qids)
@@ -422,6 +416,12 @@ export function poolSize(
   status: QuestionStatus,
   p: ScopeParams & { source?: 'book' | 'wrong' | 'starred' },
 ): { fresh: number; review: number } {
-  const [fresh = [], review = []] = poolUnits(src, status, p)
-  return { fresh: sizeOf(fresh), review: sizeOf(review) }
+  const units = poolUnits(src, status, p)
+  let fresh = 0
+  let review = 0
+  for (const u of units) {
+    if (u.fresh) fresh += u.qids.length
+    else if (u.review) review += u.qids.length
+  }
+  return { fresh, review }
 }
