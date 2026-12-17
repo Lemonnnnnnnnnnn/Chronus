@@ -185,7 +185,8 @@ export interface TagInfo {
   /** 标签所属大类（题库一级模块：判断推理、资料分析……）；'' = 未归类，只出现在标签管理里 */
   module: string
   count: number
-  /** 该标签是否已设为「不再练习」（仅影响首页组卷，按科目生效） */
+  /** 该标签是否已设为「不再练习」（按科目生效）。停练标签全站隐藏：只有题库管理页的
+   *  /api/bank/manage 带这个标记（要看到并恢复它），/api/tags 一律不返回停练条目 */
   retired?: boolean
 }
 

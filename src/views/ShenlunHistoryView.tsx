@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BarChart3, Trash2 } from 'lucide-react'
 import { SHENLUN_MODULES, type AttemptFacets, type ShenlunAttempt } from '../../shared/types'
 import Sheet from '../components/Sheet'
@@ -15,7 +15,7 @@ import styles from './ShenlunHistoryView.module.css'
  * - 右上角提供申论专属「申论统计」入口（#/shenlun/stats）
  */
 export default function ShenlunHistoryView() {
-  const [, navigate] = useHashPath()
+  const [path, navigate] = useHashPath()
   const [attempts, setAttempts] = useState<ShenlunAttempt[]>([])
   const [total, setTotal] = useState(0)
   const [facets, setFacets] = useState<AttemptFacets | null>(null)
@@ -24,6 +24,21 @@ export default function ShenlunHistoryView() {
   const [regionFilter, setRegionFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  // 标签筛选住在地址栏（标签管理页点题数深链进来带 ?tags=…）；其余筛选仍是页内状态
+  const tagFilter = useMemo(() => {
+    const query = path.split('?')[1] ?? ''
+    return new URLSearchParams(query).getAll('tags').filter((t) => t !== '')
+  }, [path])
+
+  /** 移除某个标签筛选：改地址栏（replace，不压历史） */
+  const removeTagFilter = (tag: string): void => {
+    const rest = tagFilter.filter((t) => t !== tag)
+    navigate(
+      rest.length ? `/shenlun/history?${rest.map((t) => `tags=${encodeURIComponent(t)}`).join('&')}` : '/shenlun/history',
+      { replace: true },
+    )
+  }
 
   useEffect(() => {
     api.get<AttemptFacets>('/api/attempts/facets?subject=shenlun').then(setFacets, () => {})
@@ -37,6 +52,7 @@ export default function ShenlunHistoryView() {
       if (moduleFilter) qs.append('modules', moduleFilter)
       if (yearFilter) qs.append('years', yearFilter)
       if (regionFilter) qs.append('regions', regionFilter)
+      for (const t of tagFilter) qs.append('tags', t)
       const aRes = await api.get<{ attempts: ShenlunAttempt[]; total: number }>(`/api/shenlun/attempts?${qs}`)
       setAttempts(aRes.attempts)
       setTotal(aRes.total)
@@ -49,7 +65,7 @@ export default function ShenlunHistoryView() {
 
   useEffect(() => {
     void reload()
-  }, [moduleFilter, yearFilter, regionFilter])
+  }, [moduleFilter, yearFilter, regionFilter, tagFilter])
 
   const removeAttempt = async (a: ShenlunAttempt) => {
     if (!window.confirm('删除这条申论作答记录？（同步后会从其他设备一并移除）')) return
@@ -133,6 +149,17 @@ export default function ShenlunHistoryView() {
                   ))}
                 </select>
               )}
+              {tagFilter.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`${styles.chip} ${styles.chipOn}`}
+                  title="点击移除该标签筛选"
+                  onClick={() => removeTagFilter(t)}
+                >
+                  标签：{t} ×
+                </button>
+              ))}
             </div>
           </div>
 

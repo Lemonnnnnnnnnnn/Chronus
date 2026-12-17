@@ -1273,7 +1273,7 @@ export function getShenlunAttempt(db: DatabaseSync, bank: Bank | null | undefine
 export function listShenlunAttempts(
   db: DatabaseSync,
   bank: Bank | null | undefined,
-  filter: { qid?: string; modules?: string[]; years?: number[]; regions?: string[]; limit?: number; offset?: number } = {},
+  filter: { qid?: string; modules?: string[]; years?: number[]; regions?: string[]; tags?: string[]; limit?: number; offset?: number } = {},
 ): { attempts: ShenlunAttempt[]; total: number } {
   const where: string[] = ["subject = 'shenlun'", 'deleted = 0', 'ephemeral = 0']
   const args: (string | number)[] = []
@@ -1292,6 +1292,13 @@ export function listShenlunAttempts(
   if (filter.regions?.length) {
     where.push(`region IN (${filter.regions.map(() => '?').join(',')})`)
     args.push(...filter.regions)
+  }
+  // 标签挂在题上不在作答上：子查询任一命中就算（多选「或」，和行测同款）；池行 qid = '' 撞不上真实作答
+  if (filter.tags?.length) {
+    where.push(
+      `EXISTS (SELECT 1 FROM question_tags t WHERE t.qid = attempts.qid AND t.deleted = 0 AND t.subject = 'shenlun' AND t.tag IN (${filter.tags.map(() => '?').join(',')}))`,
+    )
+    args.push(...filter.tags)
   }
   const whereSql = where.join(' AND ')
   const total = Number(row<{ n: number }>(db, `SELECT COUNT(*) AS n FROM attempts WHERE ${whereSql}`, ...args)?.n ?? 0)

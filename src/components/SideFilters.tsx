@@ -3,7 +3,8 @@ import { DURATIONS } from '../../shared/duration'
 import type { AttemptFacets, BankInfo, TagInfo } from '../../shared/types'
 import { ALL, facet, shown, type QuestionFilter } from '../lib/filters'
 import { formatCount } from '../lib/format'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { Search } from 'lucide-react'
 import styles from './QuestionList.module.css'
 
 export type { QuestionFilter }
@@ -45,6 +46,19 @@ export default function SideFilters({
   const categories = bank?.modules.filter((m) => value.modules.includes(m.module)).flatMap((m) => m.categories) ?? []
   // 服务端的条目按（大类, 名字）分，侧栏只看名字
   const tagOptions = useMemo(() => (tags ? aggregateTags(tags) : null), [tags])
+
+  // 标签不平铺展示：搜索后才列匹配项；没在搜时只回显已选中的（方便取消），其余一律收进搜索框
+  const [tagQuery, setTagQuery] = useState('')
+  const tagQ = tagQuery.trim().toLowerCase()
+  const tagMatches = useMemo(
+    () => (tagOptions ?? []).filter((t) => !tagQ || t.tag.toLowerCase().includes(tagQ)),
+    [tagOptions, tagQ],
+  )
+  const tagPicked = useMemo(
+    () => (tagOptions ?? []).filter((t) => value.tags.includes(t.tag)),
+    [tagOptions, value.tags],
+  )
+  const tagCells = tagQ ? tagMatches : tagPicked
 
   // 换了模块，就不再属于这些模块的大类去掉
   const changeModules = (next: string[]) => {
@@ -89,14 +103,35 @@ export default function SideFilters({
       {tagOptions && tagOptions.length > 0 && (
         <div>
           <span className={styles.sideLabel}>标签</span>
-          <Cells
-            grid
-            min={104}
-            label="标签"
-            value={shown(value.tags)}
-            onChange={(next) => onChange({ ...value, tags: facet(value.tags)(next) })}
-            options={[{ value: ALL, label: '不限' }, ...tagOptions.map((t) => ({ value: t.tag, label: t.tag, hint: formatCount(t.count) }))]}
-          />
+          <label className={styles.tagSearch}>
+            <Search size={13} strokeWidth={1.75} aria-hidden />
+            <input
+              type="text"
+              value={tagQuery}
+              spellCheck={false}
+              placeholder="搜索标签筛选…"
+              aria-label="搜索标签"
+              onChange={(e) => setTagQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  setTagQuery('')
+                }
+              }}
+            />
+          </label>
+          {tagCells.length > 0 ? (
+            <Cells
+              grid
+              min={104}
+              label="标签"
+              value={value.tags}
+              onChange={(next) => onChange({ ...value, tags: facet(value.tags)(next) })}
+              options={tagCells.map((t) => ({ value: t.tag, label: t.tag, hint: formatCount(t.count) }))}
+            />
+          ) : (
+            tagQ && <p className={styles.sideNote}>没有匹配「{tagQuery.trim()}」的标签</p>
+          )}
         </div>
       )}
       <div>

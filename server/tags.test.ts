@@ -614,3 +614,32 @@ test('接口：/bank/manage 与 /bank/retired-tags 切换停练标签并触发�
   assert.equal(notified, 2)
   db.close()
 })
+
+test('接口：GET /tags 不返回停练标签（标签管理与打标补全都隐藏），恢复后重现', async () => {
+  const { db } = fixture()
+  setTags(db, 'q1', 'xingce', '判断推理', ['平面拼合', '对称'], 1000)
+  setTagRetired(db, '平面拼合', true, 'xingce', 2000)
+  const app = new Hono()
+  const deps = {
+    db,
+    banks: {
+      xingce: { ready: false, info: null },
+      shenlun: { ready: false, info: null },
+    },
+    sync: { notify: () => {} },
+  } as unknown as ApiDeps
+  registerTags(app, deps)
+
+  // 全量列表（标签管理）：停练条目消失
+  const all = await (await app.request('/tags')).json()
+  assert.deepEqual(all.tags.map((t: { tag: string }) => t.tag), ['对称'])
+  // 大类选项池（打标补全）同样隐藏
+  const pool = await (await app.request(`/tags?module=${encodeURIComponent('判断推理')}`)).json()
+  assert.deepEqual(pool.tags.map((t: { tag: string }) => t.tag), ['对称'])
+
+  // 恢复练习后重新出现
+  setTagRetired(db, '平面拼合', false, 'xingce', 3000)
+  const again = await (await app.request('/tags')).json()
+  assert.deepEqual(again.tags.map((t: { tag: string }) => t.tag).sort(), ['对称', '平面拼合'])
+  db.close()
+})

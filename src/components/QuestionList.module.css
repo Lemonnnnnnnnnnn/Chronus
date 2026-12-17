@@ -44,6 +44,39 @@
   font-size: 13px;
 }
 
+/* 标签筛选的搜索框：不平铺所有标签，搜索后才列匹配项（同题库管理页的搜索款） */
+.tagSearch {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.tagSearch:focus-within {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tagSearch input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.tagSearch input:focus {
+  outline: none;
+}
+
 /* ---------- 内容区 ---------- */
 .content {
   display: flex;

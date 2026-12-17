@@ -55,7 +55,9 @@ function moduleOf(deps: ApiDeps, qid: string): string {
 
 /**
  * GET    /api/tags                 标签条目 = (大类, 名字) 的使用数；?module=… 只列该大类的
- *                                  （打标补全的选项池）。不传 = 全部（标签管理分组展示、侧栏聚合）
+ *                                  （打标补全的选项池）。不传 = 全部（标签管理分组展示、侧栏聚合）。
+ *                                  停练标签一律不返回：标签管理、做题打标补全、各列表侧栏筛选都
+ *                                  隐藏它，停练/恢复只在题库管理页（/api/bank/manage 带全量）
  * POST   /api/tags                 新增一个标签条目进池（标签管理；不挂题），body 带 module 归到大类
  * PUT    /api/tags                 大类内改名（标签管理；同大类撞名合并，跨大类同名不受影响）
  * PUT    /api/tags/classify        归类：把某大类下的标签整体挪到另一个大类（含池行，原地改）
@@ -67,7 +69,9 @@ export function registerTags(api: Hono, deps: ApiDeps): void {
   api.get('/tags', (c) => {
     const module = c.req.query('module')
     const subject = c.req.query('subject') === 'shenlun' ? 'shenlun' : 'xingce'
-    const tags = module === undefined ? allTags(deps.db, undefined, subject) : allTags(deps.db, module, subject)
+    const list = module === undefined ? allTags(deps.db, undefined, subject) : allTags(deps.db, module, subject)
+    // 停练标签全站隐藏：题目上已挂的还在（回看、按标签筛历史不受影响），只是不再作为可选条目出现
+    const tags = list.filter((t) => !t.retired)
     return c.json({ tags } satisfies { tags: ReturnType<typeof allTags> })
   })
 

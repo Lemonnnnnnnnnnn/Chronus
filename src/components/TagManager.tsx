@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FolderInput, Plus, X } from 'lucide-react'
+import { FolderInput, Plus, Search, X } from 'lucide-react'
 import { SHENLUN_MODULES, type BankInfo, type Subject, type TagInfo } from '../../shared/types'
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
@@ -10,10 +10,11 @@ import styles from './TagManager.module.css'
 type Entry = TagInfo
 
 /**
- * 标签管理（按科目隔离，按大类/题型分组）：
+ * 标签管理（按科目隔离，按大类/题型分组，顶部可按名字搜索）：
  * - 行测：按题库一级大类（判断推理、资料分析……）分组，打标补全只列同大类的标签；
  * - 申论：按五大题型（归纳概括、综合分析、提出对策、贯彻执行、文章写作）分组，打标补全共享本科目全部标签。
- * 都是全局操作，随做题记录同步。
+ * 停练（不再练习）的标签不在这里出现——停练/恢复统一在题库管理页操作。
+ * 题数可点，跳作答记录列表看挂了该标签的题。都是全局操作，随做题记录同步。
  */
 export default function TagManager({ subject = 'xingce' }: { subject?: Subject }) {
   const [tags, setTags] = useState<Entry[] | null>(null)
@@ -30,6 +31,8 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
   // 新增输入框的开关镜像成 ref：Esc 取消后失焦触发的 create() 要能知道已取消（state 闭包是旧的）
   const addingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  /** 搜索框：按标签名过筛（不分大小写，不分大类——结果里保留组头才知道标签归在哪） */
+  const [query, setQuery] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const [, navigate] = useHashPath()
 
@@ -70,10 +73,17 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
 
   const sameEntry = (a: Entry | null, b: Entry): boolean => a !== null && a.tag === b.tag && a.module === b.module
 
+  const q = query.trim().toLowerCase()
+  /** 参与展示的条目：搜索时按名字过筛，空组随之消失 */
+  const visible = useMemo(
+    () => (tags ?? []).filter((t) => !q || t.tag.toLowerCase().includes(q)),
+    [tags, q],
+  )
+
   /** 分好的组：题库大类的按题库顺序，题库里没有的遗留大类随后，未归类垫底；空组不出 */
   const groups = useMemo(() => {
     const byModule = new Map<string, Entry[]>()
-    for (const t of tags ?? []) {
+    for (const t of visible) {
       const list = byModule.get(t.module)
       if (list) list.push(t)
       else byModule.set(t.module, [t])
@@ -83,9 +93,9 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
     out.push(...[...byModule.keys()].filter((m) => m !== '' && !known.has(m)))
     if (byModule.has('')) out.push('')
     return out
-  }, [tags, modules])
+  }, [visible, modules])
 
-  const entriesOf = (module: string): Entry[] => (tags ?? []).filter((t) => t.module === module)
+  const entriesOf = (module: string): Entry[] => visible.filter((t) => t.module === module)
 
   const startRename = (entry: Entry): void => {
     setRenaming(entry)
@@ -191,9 +201,31 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
     <div className={styles.wrap}>
       <div className={styles.head}>
         <h1 className={styles.title}>{subject === 'shenlun' ? '申论标签' : '标签'}</h1>
-        {addChip(null)}
+        <div className={styles.actions}>
+          <label className={styles.search}>
+            <Search size={13} strokeWidth={1.75} aria-hidden />
+            <input
+              type="text"
+              value={query}
+              spellCheck={false}
+              placeholder="搜索标签"
+              aria-label="搜索标签"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  setQuery('')
+                }
+              }}
+            />
+          </label>
+          {addChip(null)}
+        </div>
       </div>
-      <div className={styles.groups}>
+      {q && groups.length === 0 ? (
+        <p className={styles.note}>没有匹配「{query.trim()}」的标签。</p>
+      ) : (
+        <div className={styles.groups}>
         {groups.map((module) => (
           <section key={module || '未归类'} className={styles.group}>
             <div className={styles.groupHead}>
@@ -272,16 +304,6 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
                       {sameEntry(confirming, t) ? '确认删除？' : t.tag}
                     </button>
                     {countView(t)}
-                    {subject === 'xingce' && t.retired && (
-                      <button
-                        type="button"
-                        className={styles.retiredBadge}
-                        title="首页组卷已跳过此标签，点击前往题库管理调整"
-                        onClick={() => navigate('/bank')}
-                      >
-                        停练
-                      </button>
-                    )}
                     <button
                       type="button"
                       className={styles.classify}
@@ -310,23 +332,28 @@ export default function TagManager({ subject = 'xingce' }: { subject?: Subject }
             </div>
           </section>
         ))}
-      </div>
+        </div>
+      )}
     </div>
   )
 
-  /** 题数：行测可点，跳作答记录列表看打了这个标签的题（标签只能做题时打，有标必有作答）；
-   *  申论作答记录页还没有标签筛选，题数只是数字。0 条也不给跳（过去是空列表） */
+  /** 题数可点：跳作答记录列表看挂了这个标签的题/篇，地址带 ?tags= 筛选
+   *  （标签只能做题时打，有标必有作答）。0 条也不给跳（过去是空列表） */
   function countView(t: Entry) {
-    if (subject === 'shenlun' || t.count === 0) {
+    if (t.count === 0) {
       return <span className={styles.count}>{t.count}</span>
     }
+    const to =
+      subject === 'shenlun'
+        ? `/shenlun/history?tags=${encodeURIComponent(t.tag)}`
+        : `/history/list?tags=${encodeURIComponent(t.tag)}`
     return (
       <button
         type="button"
         className={styles.countBtn}
-        title={`看这 ${t.count} 道题的作答记录`}
+        title={`看这 ${t.count} 道${subject === 'shenlun' ? '篇' : ''}题的作答记录`}
         aria-label={`查看 ${t.tag} 的作答记录`}
-        onClick={() => navigate(`/history/list?tags=${encodeURIComponent(t.tag)}`)}
+        onClick={() => navigate(to)}
       >
         {t.count}
       </button>

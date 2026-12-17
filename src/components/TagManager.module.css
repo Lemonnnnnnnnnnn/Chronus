@@ -114,21 +114,41 @@
   text-decoration: underline;
 }
 
-/* 已在题库管理设为停练的标签小角标：点击跳转题库管理页 */
-.retiredBadge {
-  margin-left: 4px;
-  padding: 1px 4px;
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 10px;
-  line-height: 1.2;
-  cursor: pointer;
+/* 标题行右侧：搜索框 + 「＋ 新增」 */
+.actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
 }
 
-.retiredBadge:hover {
-  background: var(--accent);
-  color: var(--on-accent);
+/* 搜索：和题库管理页同款（发丝线框，聚焦换朱砂） */
+.search {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.search input {
+  width: 140px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.search input:focus {
+  outline: none;
 }
 
 .x {

@@ -304,6 +304,31 @@ test('申论题库查询、补充参考答案、素材库与分类、评分准�
   }
 })
 
+test('申论作答记录按标签筛选：listShenlunAttempts 支持 tags（标签挂在题上）', () => {
+  const appDir = mkdtempSync(path.join(os.tmpdir(), 'chronus-sl-att-tags-'))
+  mkdirSync(path.join(appDir, 'bank', 'shenlun'), { recursive: true })
+  const db = memoryAppDb()
+  const bank = new Bank(buildTempShenlunBank(appDir), 'shenlun')
+  try {
+    assert.ok(bank.load())
+    submitShenlunAttempt(db, bank, { qid: 'slq:p1:1', answerText: '一、设立便民驿站。', timeMs: 60_000 }, 1000)
+    submitShenlunAttempt(db, bank, { qid: 'slq:p1:2', answerText: '一、建议加大投入。', timeMs: 70_000 }, 2000)
+    setTags(db, 'slq:p1:1', 'shenlun', '归纳概括', ['高频题'], 3000)
+
+    assert.equal(listShenlunAttempts(db, bank).total, 2)
+    const byTag = listShenlunAttempts(db, bank, { tags: ['高频题'] })
+    assert.equal(byTag.total, 1)
+    assert.equal(byTag.attempts[0]!.qid, 'slq:p1:1')
+    // 没人挂的标签筛不出任何作答；多选「或」：任一命中即算
+    assert.equal(listShenlunAttempts(db, bank, { tags: ['没人挂'] }).total, 0)
+    assert.equal(listShenlunAttempts(db, bank, { tags: ['高频题', '没人挂'] }).total, 1)
+  } finally {
+    bank.close()
+    db.close()
+    rmSync(appDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+})
+
 test('申论新增四张同步表随 records 双向合并且按 updated_at 解决冲突', () => {
   const dbA = memoryAppDb()
   const dbB = memoryAppDb()
