@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react'
 import { $remark, insert } from '@milkdown/kit/utils'
 import { Crepe, CrepeFeature } from '@milkdown/crepe'
 import remarkCjkFriendly from 'remark-cjk-friendly'
@@ -40,12 +40,17 @@ interface NoteEditorProps {
  */
 const teardowns = new WeakMap<HTMLElement, Promise<void>>()
 
+// 右上角「源码 / 所见」按钮的显现热区（px）：平时隐藏且不拦点击，鼠标移到右上角附近才显示
+const TOGGLE_HOTZONE_W = 80
+const TOGGLE_HOTZONE_H = 44
+
 const remarkCjkFriendlyPlugin = $remark('remarkCjkFriendly', () => remarkCjkFriendly)
 
 export default function NoteEditor({ value, placeholder, className, autoFocus, onChange, onBlur }: NoteEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
+  const [showToggle, setShowToggle] = useState(false)
   // 源码模式：编辑器卸下，换 textarea 直改 markdown 原文；切回所见时按最新源码重建
   const [sourceMode, setSourceMode] = useState(false)
   const [sourceText, setSourceText] = useState('')
@@ -83,6 +88,17 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
     docRef.current = text
     setSourceText(text)
     onChangeRef.current(text)
+  }
+
+  // 用坐标判定右上角热区而非透明遮罩 div：热区空白处保持穿透，不挡文字点击、滚动条和滚轮
+  const updateToggleHotzone = (e: PointerEvent<HTMLDivElement>): void => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const hit =
+      e.clientX >= rect.right - TOGGLE_HOTZONE_W &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.top + TOGGLE_HOTZONE_H
+    setShowToggle(hit)
   }
 
   // 源码框自适应内容高：所见模式的框是内容撑高的（min/max 之间），textarea 不跟内容长的话
@@ -243,7 +259,12 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
   }, [sourceMode])
 
   return (
-    <div className={styles.frame}>
+    <div
+      className={styles.frame}
+      onPointerEnter={updateToggleHotzone}
+      onPointerMove={updateToggleHotzone}
+      onPointerLeave={() => setShowToggle(false)}
+    >
       {!sourceMode && <div ref={rootRef} className={[styles.editor, className].filter(Boolean).join(' ')} />}
       {sourceMode && (
         <textarea
@@ -261,7 +282,7 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
       )}
       <button
         type="button"
-        className={styles.modeToggle}
+        className={[styles.modeToggle, showToggle && styles.modeToggleVisible].filter(Boolean).join(' ')}
         onClick={toggleSource}
         aria-pressed={sourceMode}
         title={sourceMode ? '回到所见即所得' : '编辑 markdown 源码'}
