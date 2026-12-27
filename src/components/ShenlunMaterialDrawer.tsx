@@ -6,6 +6,7 @@ import type { ShenlunMaterialCategory, ShenlunStudyMaterial } from '../../shared
 import { api } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { cjkPlugin } from '../lib/markdown'
+import { STREAMDOWN_TEXT_COLOR_TAGS, stripTextColorTags } from '../lib/noteColor'
 import { resolveNoteImages } from '../lib/uploads'
 import styles from './ShenlunMaterialDrawer.module.css'
 
@@ -82,7 +83,7 @@ export default function ShenlunMaterialDrawer({ open, onClose }: { open: boolean
 
   const copyContent = async (m: ShenlunStudyMaterial) => {
     try {
-      await navigator.clipboard.writeText(m.content || m.title)
+      await navigator.clipboard.writeText(stripTextColorTags(m.content) || m.title)
       setCopiedId(m.id)
       setTimeout(() => setCopiedId((cur) => (cur === m.id ? '' : cur)), 1500)
     } catch {
@@ -236,7 +237,9 @@ export default function ShenlunMaterialDrawer({ open, onClose }: { open: boolean
                 {expanded && (
                   <div className={styles.itemBody}>
                     {m.content ? (
-                      <Streamdown plugins={{ cjk: cjkPlugin }}>{resolveNoteImages(m.content)}</Streamdown>
+                      <Streamdown plugins={{ cjk: cjkPlugin }} allowedTags={STREAMDOWN_TEXT_COLOR_TAGS}>
+                        {resolveNoteImages(m.content)}
+                      </Streamdown>
                     ) : (
                       <p style={{ color: 'var(--ink-3)' }}>（无正文内容）</p>
                     )}

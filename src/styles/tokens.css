@@ -40,6 +40,14 @@
   --hl-rose: #f4c4cf;
   --hl-purple: #d9c9f2;
 
+  /* 笔记预设文字色（墨色系，确保浅色纸面可读，并与高亮底色区分） */
+  --text-red: #b5362b;
+  --text-amber: #99600e;
+  --text-green: #25724e;
+  --text-blue: #2e62a8;
+  --text-purple: #6e4b9e;
+  --text-muted: #7d766b;
+
   /* 制图蓝：网格、刻度、辅助标注 */
   --blue: #3f6fb5;
   --blue-ink: #86a3cf;
@@ -93,6 +101,14 @@
   --ok-soft: #1c2b23;
   --bad: #e57262;
   --bad-soft: #35201c;
+
+  /* 暗色纸面下文字预设色同步提亮，保证正文对比度 */
+  --text-red: #eb7a67;
+  --text-amber: #e3a84f;
+  --text-green: #62be8e;
+  --text-blue: #7fa6dd;
+  --text-purple: #b896ea;
+  --text-muted: #999084;
 
   --blue: #7fa6dd;
   --blue-ink: #5c7297;

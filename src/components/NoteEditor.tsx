@@ -1,10 +1,31 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react'
-import { $remark, insert } from '@milkdown/kit/utils'
+import { Bold, Code, Italic, RotateCcw, Strikethrough } from 'lucide-react'
+import { commandsCtx } from '@milkdown/kit/core'
+import {
+  emphasisSchema,
+  inlineCodeSchema,
+  strongSchema,
+  toggleEmphasisCommand,
+  toggleInlineCodeCommand,
+  toggleStrongCommand,
+} from '@milkdown/kit/preset/commonmark'
+import { strikethroughSchema, toggleStrikethroughCommand } from '@milkdown/kit/preset/gfm'
+import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
+import type { EditorView } from '@milkdown/kit/prose/view'
+import { $prose, $remark, insert } from '@milkdown/kit/utils'
 import { Crepe, CrepeFeature } from '@milkdown/crepe'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import '@milkdown/crepe/theme/common/style.css'
 import { resolveUploadPath, uploadNoteImage } from '../lib/uploads'
 import { normalizeMathDelimiters } from '../lib/markdown'
+import {
+  NOTE_TEXT_COLOR_META,
+  inspectSelectionTextColor,
+  noteColorPlugin,
+  setTextColorCommand,
+  textColorSchema,
+  type NoteTextColor,
+} from '../lib/noteColor'
 import ImageLightbox from './ImageLightbox'
 import styles from './NoteEditor.module.css'
 
@@ -44,13 +65,52 @@ const teardowns = new WeakMap<HTMLElement, Promise<void>>()
 const TOGGLE_HOTZONE_W = 80
 const TOGGLE_HOTZONE_H = 44
 
+// 划词工具条的预估尺寸（px），用于视口边缘避让与上下翻转判定
+const TOOLBAR_W = 312
+const TOOLBAR_H = 34
+
+interface SelectionToolbar {
+  left: number
+  top: number
+  bold: boolean
+  italic: boolean
+  strike: boolean
+  code: boolean
+  color: NoteTextColor | null
+  hasColor: boolean
+}
+
+const selectionTrackerKey = new PluginKey('CHRONUS_NOTE_TOOLBAR')
+
 const remarkCjkFriendlyPlugin = $remark('remarkCjkFriendly', () => remarkCjkFriendly)
+
+/** 计算当前文本选区的视口包围盒：优先用 DOM Range（跨行更准），退回 ProseMirror 坐标 */
+function getSelectionRect(view: EditorView, root: HTMLElement): DOMRect | null {
+  const domSel = window.getSelection()
+  if (domSel && domSel.rangeCount > 0 && domSel.anchorNode && root.contains(domSel.anchorNode)) {
+    const rect = domSel.getRangeAt(0).getBoundingClientRect()
+    if (rect.width > 0 || rect.height > 0) return rect
+  }
+  try {
+    const { from, to } = view.state.selection
+    const a = view.coordsAtPos(from)
+    const b = view.coordsAtPos(to)
+    const left = Math.min(a.left, b.left)
+    const right = Math.max(a.right, b.right)
+    const top = Math.min(a.top, b.top)
+    const bottom = Math.max(a.bottom, b.bottom)
+    return new DOMRect(left, top, Math.max(1, right - left), Math.max(1, bottom - top))
+  } catch {
+    return null
+  }
+}
 
 export default function NoteEditor({ value, placeholder, className, autoFocus, onChange, onBlur }: NoteEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
   const [showToggle, setShowToggle] = useState(false)
+  const [toolbar, setToolbar] = useState<SelectionToolbar | null>(null)
   // 源码模式：编辑器卸下，换 textarea 直改 markdown 原文；切回所见时按最新源码重建
   const [sourceMode, setSourceMode] = useState(false)
   const [sourceText, setSourceText] = useState('')
@@ -64,7 +124,24 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
   onChangeRef.current = onChange
   onBlurRef.current = onBlur
 
+  const runFormat = (action: 'bold' | 'italic' | 'strike' | 'code'): void => {
+    crepeRef.current?.editor.action((ctx) => {
+      const cmds = ctx.get(commandsCtx)
+      if (action === 'bold') cmds.call(toggleStrongCommand.key)
+      else if (action === 'italic') cmds.call(toggleEmphasisCommand.key)
+      else if (action === 'strike') cmds.call(toggleStrikethroughCommand.key)
+      else cmds.call(toggleInlineCodeCommand.key)
+    })
+  }
+
+  const runColor = (color: NoteTextColor | null): void => {
+    crepeRef.current?.editor.action((ctx) => {
+      ctx.get(commandsCtx).call(setTextColorCommand.key, color)
+    })
+  }
+
   const toggleSource = (): void => {
+    setToolbar(null)
     if (!sourceMode) {
       // 进源码模式：以编辑器当前内容为准序列化成原文（含没保存的改动）；
       // 编辑器还没建好等异常时退回上次已知的源
@@ -156,7 +233,16 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
     // 两段式：第一下点击交给编辑器选中图片（替换/说明按钮可用），图片已被选中时再点才放大。
     // 选中与否要在 mousedown 捕获阶段快照：等 click 时 PM 已经把这次点击的目标选中了。
     let downOnSelected = false
+    // 鼠标按住拖选期间先藏着工具条，松手后再算最终选区坐标，避免拖动过程中乱跳
+    let dragging = false
+    let activeView: EditorView | null = null
+    let syncToolbarFn: ((view: EditorView | null) => void) | null = null
+
     const onMouseDown = (e: MouseEvent): void => {
+      if (e.button === 0) {
+        dragging = true
+        setToolbar(null)
+      }
       const host = (e.target as HTMLElement).closest<HTMLElement>('img, .milkdown-image-block, .milkdown-image-inline')
       if (!host) {
         downOnSelected = false
@@ -166,6 +252,14 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
         !!host.closest('.ProseMirror-selectednode') ||
         !!host.closest('.milkdown-image-block.selected') ||
         !!host.closest('.milkdown-image-inline.selected')
+    }
+    const onWindowMouseUp = (): void => {
+      if (!dragging) return
+      dragging = false
+      syncToolbarFn?.(activeView)
+    }
+    const onWindowScroll = (): void => {
+      if (!dragging && activeView) syncToolbarFn?.(activeView)
     }
     // 单击放大。注意不能只认 img：鼠标按下/抬起若跨过图片的小数坐标边缘，click 会派发到
     // 包裹层（milkdown-image-block / image-wrapper）而非 img，所以向上找包裹层、再向下定位 img。
@@ -200,8 +294,8 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
           root,
           defaultValue: docRef.current,
           features: {
-            // 笔记框要的是干净的写作面：拖拽块手柄、AI 块、顶栏、划词工具条都不要。
-            // markdown 语法直接敲（**粗体**、$x^2$），浮出来的按钮只会挡住正文。
+            // 笔记框保留干净写作面：拖拽块手柄、AI 块、顶栏关闭；
+            // Crepe 自带划词条不贴合「制图纸」样式且会被框内 overflow 裁切，改由下方自绘浮条承接（含预设文字色）。
             // 图片块要留着：markdown 里的 ![]() 靠它渲染，文件选择器/链接粘贴的上传入口也在它。
             // CodeMirror 必须留着——LaTeX 行内编辑建立在它之上（关掉会 create 失败）
             [CrepeFeature.BlockEdit]: false,
@@ -224,13 +318,80 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
             },
           },
         })
+        const selectionTracker = $prose((ctx) => {
+          const strongType = strongSchema.type(ctx)
+          const emphasisType = emphasisSchema.type(ctx)
+          const strikeType = strikethroughSchema.type(ctx)
+          const codeType = inlineCodeSchema.type(ctx)
+          const colorType = textColorSchema.type(ctx)
+
+          const sync = (view: EditorView | null): void => {
+            if (cancelled || dragging || !view || !view.hasFocus()) {
+              setToolbar(null)
+              return
+            }
+            const { state } = view
+            const { selection } = state
+            if (!(selection instanceof TextSelection) || selection.empty || selection.$from.parent.type.spec.code) {
+              setToolbar(null)
+              return
+            }
+            const rect = getSelectionRect(view, root)
+            const box = root.getBoundingClientRect()
+            if (!rect || rect.bottom < box.top || rect.top > box.bottom) {
+              setToolbar(null)
+              return
+            }
+            const { from, to } = selection
+            const colorInfo = inspectSelectionTextColor(state, colorType)
+            const cx = rect.left + rect.width / 2
+            const left = Math.max(8, Math.min(cx - TOOLBAR_W / 2, window.innerWidth - TOOLBAR_W - 8))
+            const top =
+              rect.top >= TOOLBAR_H + 16
+                ? rect.top - TOOLBAR_H - 8
+                : Math.min(rect.bottom + 8, Math.max(8, window.innerHeight - TOOLBAR_H - 8))
+            setToolbar({
+              left,
+              top,
+              bold: state.doc.rangeHasMark(from, to, strongType),
+              italic: state.doc.rangeHasMark(from, to, emphasisType),
+              strike: state.doc.rangeHasMark(from, to, strikeType),
+              code: state.doc.rangeHasMark(from, to, codeType),
+              color: colorInfo.activeColor,
+              hasColor: colorInfo.hasAny,
+            })
+          }
+          syncToolbarFn = sync
+
+          return new Plugin({
+            key: selectionTrackerKey,
+            view(view) {
+              activeView = view
+              return {
+                update(nextView) {
+                  activeView = nextView
+                  sync(nextView)
+                },
+                destroy() {
+                  activeView = null
+                  setToolbar(null)
+                },
+              }
+            },
+          })
+        })
         // 解析端挂 cjk-friendly：必须用整个 $remark 元组（含 options 切片）——只挂 .plugin
         // 会让加载器抛 contextNotFound，create() 整体 reject（editorView 已建好所以界面看着正常，
         // 但插件从未进入解析管道，编辑器静默回退到标准 CommonMark）
         crepe.editor.use(remarkCjkFriendlyPlugin)
+        crepe.editor.use(noteColorPlugin)
+        crepe.editor.use(selectionTracker)
         crepe.on((api) => {
           api.markdownUpdated((_ctx, markdown) => onChangeRef.current(markdown))
-          api.blur(() => onBlurRef.current())
+          api.blur(() => {
+            setToolbar(null)
+            onBlurRef.current()
+          })
         })
         return crepe.create().then(() => {
           if (cancelled) return
@@ -239,6 +400,8 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
           root.addEventListener('drop', onTransfer, true)
           root.addEventListener('mousedown', onMouseDown, true)
           root.addEventListener('click', onClick)
+          window.addEventListener('mouseup', onWindowMouseUp)
+          window.addEventListener('scroll', onWindowScroll, true)
           if (autoFocus || refocusRef.current) root.querySelector<HTMLElement>('.ProseMirror')?.focus({ preventScroll: true })
           refocusRef.current = false
         })
@@ -247,10 +410,13 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
 
     return () => {
       cancelled = true
+      setToolbar(null)
       root.removeEventListener('paste', onTransfer, true)
       root.removeEventListener('drop', onTransfer, true)
       root.removeEventListener('mousedown', onMouseDown, true)
       root.removeEventListener('click', onClick)
+      window.removeEventListener('mouseup', onWindowMouseUp)
+      window.removeEventListener('scroll', onWindowScroll, true)
       crepeRef.current = undefined
       // 销毁接在前一个实例的销毁链后面，谁都不会和别人的 DOM 打架
       teardowns.set(root, previous.then(() => crepe?.destroy?.()).then(() => {}))
@@ -289,6 +455,80 @@ export default function NoteEditor({ value, placeholder, className, autoFocus, o
       >
         {sourceMode ? '所见' : '源码'}
       </button>
+      {!sourceMode && toolbar && (
+        <div
+          className={styles.selToolbar}
+          style={{ left: toolbar.left, top: toolbar.top }}
+          role="toolbar"
+          aria-label="文字格式与颜色"
+          // 阻止默认 mousedown：点按钮时不让编辑器失焦、不丢失选区，也不误触发失焦保存
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            className={[styles.toolBtn, toolbar.bold && styles.toolBtnOn].filter(Boolean).join(' ')}
+            onClick={() => runFormat('bold')}
+            aria-pressed={toolbar.bold}
+            title="加粗（Ctrl+B）"
+          >
+            <Bold size={13} strokeWidth={2.2} />
+          </button>
+          <button
+            type="button"
+            className={[styles.toolBtn, toolbar.italic && styles.toolBtnOn].filter(Boolean).join(' ')}
+            onClick={() => runFormat('italic')}
+            aria-pressed={toolbar.italic}
+            title="斜体（Ctrl+I）"
+          >
+            <Italic size={13} strokeWidth={2.1} />
+          </button>
+          <button
+            type="button"
+            className={[styles.toolBtn, toolbar.strike && styles.toolBtnOn].filter(Boolean).join(' ')}
+            onClick={() => runFormat('strike')}
+            aria-pressed={toolbar.strike}
+            title="删除线"
+          >
+            <Strikethrough size={13} strokeWidth={2.1} />
+          </button>
+          <button
+            type="button"
+            className={[styles.toolBtn, toolbar.code && styles.toolBtnOn].filter(Boolean).join(' ')}
+            onClick={() => runFormat('code')}
+            aria-pressed={toolbar.code}
+            title="行内代码"
+          >
+            <Code size={13} strokeWidth={2.1} />
+          </button>
+          <span className={styles.toolDivider} aria-hidden />
+          {NOTE_TEXT_COLOR_META.map((c) => {
+            const active = toolbar.color === c.id
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={[styles.colorBtn, active && styles.colorBtnOn].filter(Boolean).join(' ')}
+                style={{ color: c.cssVar }}
+                onClick={() => runColor(c.id)}
+                aria-pressed={active}
+                title={active ? `取消${c.label}` : c.label}
+              >
+                A
+              </button>
+            )
+          })}
+          <button
+            type="button"
+            className={styles.toolBtn}
+            onClick={() => runColor(null)}
+            disabled={!toolbar.hasColor}
+            title="恢复默认颜色"
+            aria-label="恢复默认颜色"
+          >
+            <RotateCcw size={12} strokeWidth={2} />
+          </button>
+        </div>
+      )}
       {zoom && <ImageLightbox src={zoom} onClose={() => setZoom(null)} />}
     </div>
   )

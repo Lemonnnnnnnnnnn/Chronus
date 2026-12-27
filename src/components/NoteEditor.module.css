@@ -124,10 +124,15 @@
   cursor: zoom-in;
 }
 
-/* 公式是正文不是可点击态，墨色；编辑器 UI（选中、工具条）仍走朱砂 */
+/* 公式是正文不是可点击态，墨色；外层显式着色时随外层文字色走。编辑器 UI（选中、工具条）仍走朱砂 */
 .editor :global(.milkdown span[data-type='math_inline']),
 .editor :global(.milkdown .milkdown-latex-inline-edit) {
   color: var(--ink);
+}
+
+.editor :global(.milkdown span[data-color] span[data-type='math_inline']),
+.editor :global(.milkdown span[data-color] code) {
+  color: inherit;
 }
 
 /* 源码模式：textarea 直改 markdown 原文。框样沿用 .editor（边框/底色/限高），
@@ -175,4 +180,80 @@
 .modeToggle:focus-visible {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+/* 划词浮条：常用行内格式 + 预设文字色，制图纸方正边框 + 硬投影，浮在所有滚动容器之上 */
+.selToolbar {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  user-select: none;
+}
+
+.toolBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  line-height: 1;
+}
+
+.toolBtn:hover:not(:disabled) {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.toolBtn:disabled {
+  opacity: 0.35;
+}
+
+.toolBtnOn,
+.toolBtnOn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.toolDivider {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+}
+
+.colorBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.colorBtn:hover {
+  border-color: var(--line-strong);
+  background: var(--tint);
+}
+
+.colorBtnOn,
+.colorBtnOn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
 }

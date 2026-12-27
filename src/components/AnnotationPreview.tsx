@@ -3,6 +3,7 @@ import 'streamdown/styles.css'
 import 'katex/dist/katex.min.css'
 import { resolveNoteImages } from '../lib/uploads'
 import { cjkPlugin, mathPlugin, normalizeMathDelimiters } from '../lib/markdown'
+import { STREAMDOWN_TEXT_COLOR_TAGS } from '../lib/noteColor'
 import styles from './AnnotationPreview.module.css'
 
 const MAX_WIDTH = 420
@@ -58,7 +59,7 @@ export default function AnnotationPreview({
         靠 Tailwind 类配套（overflow-auto 之类），本项目没 Tailwind，开着会按钮堆叠、
         高表格溢出限高容器跟后续正文重叠。卡片自己就能滚动，表格完整排开即可。
       */}
-      <Streamdown plugins={plugins} className={styles.body} controls={false} tableMaxHeight={0}>
+      <Streamdown plugins={plugins} allowedTags={STREAMDOWN_TEXT_COLOR_TAGS} className={styles.body} controls={false} tableMaxHeight={0}>
         {normalizeMathDelimiters(resolveNoteImages(note))}
       </Streamdown>
     </div>

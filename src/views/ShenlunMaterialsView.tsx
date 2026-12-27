@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react
 import { Check, Edit2, Plus, Search, Trash2, X } from 'lucide-react'
 import type { ShenlunMaterialCategory, ShenlunStudyMaterial } from '../../shared/types'
 import NoteEditor from '../components/NoteEditor'
+import { stripTextColorTags } from '../lib/noteColor'
 import Sheet from '../components/Sheet'
 import TopBar from '../components/TopBar'
 import { api } from '../lib/api'
@@ -89,7 +90,7 @@ export default function ShenlunMaterialsView() {
       if (q) {
         const hit =
           m.title.toLowerCase().includes(q) ||
-          m.content.toLowerCase().includes(q) ||
+          stripTextColorTags(m.content).toLowerCase().includes(q) ||
           m.category.toLowerCase().includes(q) ||
           m.tags.some((t) => t.toLowerCase().includes(q))
         if (!hit) return false
@@ -419,7 +420,11 @@ export default function ShenlunMaterialsView() {
                         <span key={t}>#{t}</span>
                       ))}
                     </span>
-                    {m.content && <span className={styles.itemPreview}>{m.content.replace(/\s+/g, ' ').slice(0, 60)}</span>}
+                    {m.content && (
+                      <span className={styles.itemPreview}>
+                        {stripTextColorTags(m.content).replace(/\s+/g, ' ').slice(0, 60)}
+                      </span>
+                    )}
                   </button>
                 ))
               )}

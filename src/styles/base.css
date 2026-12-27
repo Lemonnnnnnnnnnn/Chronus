@@ -75,6 +75,31 @@ p {
   margin: 0;
 }
 
+/* 笔记与素材的预设文字颜色：Milkdown 编辑器和 Streamdown 预览共用语义属性，随主题切换 */
+span[data-color='red'] {
+  color: var(--text-red);
+}
+
+span[data-color='amber'] {
+  color: var(--text-amber);
+}
+
+span[data-color='green'] {
+  color: var(--text-green);
+}
+
+span[data-color='blue'] {
+  color: var(--text-blue);
+}
+
+span[data-color='purple'] {
+  color: var(--text-purple);
+}
+
+span[data-color='muted'] {
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
