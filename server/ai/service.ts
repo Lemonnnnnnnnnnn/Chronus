@@ -31,7 +31,8 @@ export interface AiTask<Input, Output> {
   reasoningEffort: ReasoningEffort
   /** 提示词版本：改了提示词就加一，旧缓存自动作废 */
   version: number
-  maxTokens?: number
+  /** 单次请求超时（毫秒）；思考深度较高或长文批改任务可放宽 */
+  timeoutMs?: number
   /** 纯文本任务：模型直接回正文，不走 JSON 提取 */
   plain?: boolean
   build(input: Input): ChatMessage[]
@@ -109,7 +110,7 @@ export async function runTask<Input, Output>(
       model,
       messages: task.build(input),
       json: !task.plain,
-      maxTokens: task.maxTokens,
+      timeoutMs: task.timeoutMs,
     },
   )
   let data: Output

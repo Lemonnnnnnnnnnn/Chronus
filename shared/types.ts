@@ -490,8 +490,12 @@ export interface AiSettings {
   hint: string | null
   /** OpenAI 兼容接口的基地址（不含 /chat/completions） */
   baseUrl: string
-  /** 手动指定的模型；不填就用各任务自带的 */
+  /** 手动指定的通用模型（行测及未单独配置的模块使用） */
   model: string | null
+  /** 申论专用模型；null 表示跟随上方通用模型 */
+  shenlunModel: string | null
+  /** 申论专用思考深度（仅在配置了申论专用模型时生效） */
+  shenlunEffort: ReasoningEffort
 }
 
 /** 一个模型认哪几档思考深度 */
@@ -536,8 +540,8 @@ export const ANNOTATION_COLORS = ['yellow', 'green', 'blue', 'rose', 'purple'] a
 
 export type AnnotationColor = (typeof ANNOTATION_COLORS)[number]
 
-/** 批注挂在题库内容的哪一段：解析、题干、材料（选项是作答按钮，不做） */
-export type AnnotationField = 'analysis' | 'stem' | 'material' | 'notes'
+/** 批注挂在题库内容的哪一段：解析、题干、材料、申论参考答案（选项是作答按钮，不做） */
+export type AnnotationField = 'analysis' | 'stem' | 'material' | 'notes' | 'ref'
 
 /**
  * 一条批注。锚定用「原文 + 前后文」：重新渲染时在正文里找 quote（prefix/suffix 用来消歧义），
@@ -818,11 +822,11 @@ export interface ShenlunGradeBasis {
   materialScope: 'referenced' | 'all'
 }
 
-/** 申论 AI 批改结果（结构清晰，不做关键词打勾） */
+/** 申论 AI 批改结果（结构清晰，区分主要失分项与可选微调，不做机械关键词打勾） */
 export interface ShenlunGrade {
   /** 建议分数区间或分档（严格按本题满分，不虚构官方细则） */
   scoreRange: string
-  /** 分档评价，如「一类上」「中等偏上」「待提升」 */
+  /** 分档评价，如「一类上」「二类中」「待提升」 */
   tier: string
   /** 估算参考分（便于统计得分率，无法量化时为 null） */
   estimatedScore: number | null
@@ -830,9 +834,11 @@ export interface ShenlunGrade {
   overall: string
   /** 优点 */
   strengths: string[]
-  /** 主要不足 */
+  /** 主要失分项（影响分档的硬伤；高分卷可为空） */
   weaknesses: string[]
-  /** 具体修改建议 */
+  /** 可选微调（不确定是否设采分点，或字数充裕时的锦上添花；旧历史记录可能缺省） */
+  optionalTips?: string[]
+  /** 具体修改建议（严格遵守本题字数上限，接近上限时成对给出删补） */
   suggestions: string[]
   /** 结合参考答案（或给定材料）的对比点评 */
   referenceComparison: string

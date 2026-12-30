@@ -54,7 +54,6 @@ export const XINGCE_ASK: AiTask<AskInput, string> = {
   reasoningEffort: 'high',
   version: 2,
   plain: true,
-  maxTokens: 4096,
 
   build(input: AskInput): ChatMessage[] {
     const lines = [

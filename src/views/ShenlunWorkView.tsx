@@ -18,7 +18,6 @@ import type {
   ShenlunMaterial,
   ShenlunQuestionDetail,
   ShenlunRefAnswer,
-  ShenlunRubric,
 } from '../../shared/types'
 import QuestionNote, { type NoteApi } from '../components/QuestionNote'
 import RichText, { type AnnotationDraft } from '../components/RichText'
@@ -130,9 +129,6 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
   const [refSaving, setRefSaving] = useState(false)
   const refSectionRef = useRef<HTMLElement>(null)
 
-  // 当前命中的启用评分准则数（展示在 AI 批改卡片顶部）
-  const [rubrics, setRubrics] = useState<ShenlunRubric[]>([])
-
   // 个人笔记追加入口（供 AI 追问一键记入笔记）
   const noteApi = useRef<NoteApi | null>(null)
 
@@ -149,7 +145,7 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  // 加载题目详情、历史作答、用户补充答案与评分准则
+  // 加载题目详情、历史作答与用户补充答案
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -161,14 +157,12 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
       api.get<ShenlunQuestionDetail>(`/api/shenlun/questions/${encodeURIComponent(qid)}`),
       api.get<{ attempts: ShenlunAttempt[] }>(`/api/shenlun/attempts?qid=${encodeURIComponent(qid)}&limit=30`),
       api.get<{ refs: ShenlunRefAnswer[] }>(`/api/shenlun/questions/${encodeURIComponent(qid)}/refs`),
-      api.get<{ rubrics: ShenlunRubric[] }>('/api/shenlun/rubrics'),
     ]).then(
-      ([qData, attData, refData, rubData]) => {
+      ([qData, attData, refData]) => {
         if (cancelled) return
         setDetail(qData)
         setAttempts(attData.attempts)
         setUserRefs(refData.refs)
-        setRubrics(rubData.rubrics)
 
         // 若有关联材料且非全卷大作文，默认切到「关联材料」聚焦，也可随时一键切「全部」
         if (qData.materialRefs.length > 0 && qData.materialRefs.length < qData.materials.length) {
@@ -257,11 +251,6 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
     () => (viewingAttemptId ? attempts.find((a) => a.id === viewingAttemptId) ?? null : null),
     [attempts, viewingAttemptId],
   )
-
-  const activeRubricCount = useMemo(() => {
-    if (!detail) return 0
-    return rubrics.filter((r) => r.enabled && (r.scope === 'global' || r.scope === detail.module)).length
-  }, [rubrics, detail])
 
   const visibleMaterials = useMemo(() => {
     if (!detail) return []
@@ -605,7 +594,8 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
           ) : null}
         </section>
 
-        {/* 参考答案与单题补充参考答案区 */}
+        {/* 参考答案与单题补充参考答案区：仅复盘态渲染，做题时整块隐藏以免剧透与干扰 */}
+        {!composing && (
         <section ref={refSectionRef} className={styles.refCard} aria-label="参考答案区">
           <div className={styles.refHead}>
             <button
@@ -630,7 +620,15 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
           {refOpen && (
             <>
               {hasBankRef ? (
-                <RichText html={detail.refAnswerHtml} className={styles.refRich} />
+                <RichText
+                  html={detail.refAnswerHtml}
+                  className={styles.refRich}
+                  field="ref"
+                  annotations={stemAnnotations.list?.filter((a) => a.field === 'ref')}
+                  onCreate={(d: AnnotationDraft) => stemAnnotations.create({ field: 'ref', ...d })}
+                  onUpdate={stemAnnotations.update}
+                  onRemove={stemAnnotations.remove}
+                />
               ) : (
                 <p style={{ color: 'var(--ink-3)', fontSize: 13 }}>
                   本题题库未收录参考答案，可点击右上角「补充参考答案」粘贴自整理的或其它机构版本。
@@ -718,6 +716,7 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
             </>
           )}
         </section>
+        )}
 
         {/* 提交后呈现 AI 批改与追问 */}
         {!composing && currentAttempt && (
@@ -725,7 +724,6 @@ export default function ShenlunWorkView({ qid, attemptId }: { qid: string; attem
             attempt={currentAttempt}
             hasBankRef={hasBankRef}
             userRefCount={userRefs.length}
-            activeRubricCount={activeRubricCount}
             onGraded={handleGraded}
             onNeedRefAnswer={openAddRefForm}
             noteApi={noteApi}

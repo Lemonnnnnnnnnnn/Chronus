@@ -23,11 +23,18 @@ export default function SettingsView() {
   const [settings, setSettings] = useState<SettingsInfo | null>(null)
   const [health, setHealth] = useState<Health | null>(null)
   const [bank, setBank] = useState<BankInfo | null>(null)
-  const [aiForm, setAiForm] = useState({ baseUrl: '', model: '', effort: 'low' as AiSettings['effort'] })
+  const [aiForm, setAiForm] = useState({
+    baseUrl: '',
+    model: '',
+    effort: 'low' as AiSettings['effort'],
+    shenlunModel: '',
+    shenlunEffort: 'low' as AiSettings['effort'],
+  })
   const [key, setKey] = useState('')
   const [modelList, setModelList] = useState<string[] | null>(null)
   // 表单里选的模型认哪几档思考深度；null 是还没查到
   const [efforts, setEfforts] = useState<ModelEfforts | null>(null)
+  const [shenlunEfforts, setShenlunEfforts] = useState<ModelEfforts | null>(null)
   const [keyState, setKeyState] = useState<{ error: string | null; saved: boolean }>({ error: null, saved: false })
   const [test, setTest] = useState<{ status: 'idle' | 'running' | 'ok' | 'error'; text: string }>({ status: 'idle', text: '' })
   const [busy, setBusy] = useState(false)
@@ -46,7 +53,13 @@ export default function SettingsView() {
     api.get<SettingsInfo>('/api/settings').then(
       (r) => {
         setSettings(r)
-        setAiForm({ baseUrl: r.ai.baseUrl, model: r.ai.model ?? '', effort: r.ai.effort })
+        setAiForm({
+          baseUrl: r.ai.baseUrl,
+          model: r.ai.model ?? '',
+          effort: r.ai.effort,
+          shenlunModel: r.ai.shenlunModel ?? '',
+          shenlunEffort: r.ai.shenlunEffort ?? 'low',
+        })
       },
       () => {},
     )
@@ -81,6 +94,33 @@ export default function SettingsView() {
     }
   }, [model, savedBaseUrl])
 
+  const shenlunModel = aiForm.shenlunModel.trim()
+  useEffect(() => {
+    let cancelled = false
+    if (!shenlunModel) {
+      setShenlunEfforts(null)
+      return
+    }
+    const m = shenlunModel
+    api.get<ModelEfforts>(`/api/ai/efforts?model=${encodeURIComponent(m)}`).then(
+      (r) => {
+        if (cancelled) return
+        setShenlunEfforts(r)
+        const current = aiFormRef.current
+        const next = nearestEffort(current.shenlunEffort, r.efforts)
+        if (next && next !== current.shenlunEffort) {
+          setAiForm((f) => (f.shenlunModel.trim() === m ? { ...f, shenlunEffort: next } : f))
+        }
+      },
+      () => {
+        if (!cancelled) setShenlunEfforts({ model: m, efforts: [...GENERIC_EFFORTS], source: 'unknown' })
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [shenlunModel, savedBaseUrl])
+
   /** 真调一次模型，确认这把 Key 和地址能用 */
   const runTest = async () => {
     setTest({ status: 'running', text: '正在连接接口…' })
@@ -94,7 +134,13 @@ export default function SettingsView() {
   }
 
   const aiSaved = settings?.ai
-  const aiDirty = !!key.trim() || aiForm.baseUrl !== (aiSaved?.baseUrl ?? '') || aiForm.model !== (aiSaved?.model ?? '') || aiForm.effort !== (aiSaved?.effort ?? 'low')
+  const aiDirty =
+    !!key.trim() ||
+    aiForm.baseUrl !== (aiSaved?.baseUrl ?? '') ||
+    aiForm.model !== (aiSaved?.model ?? '') ||
+    aiForm.effort !== (aiSaved?.effort ?? 'low') ||
+    aiForm.shenlunModel !== (aiSaved?.shenlunModel ?? '') ||
+    aiForm.shenlunEffort !== (aiSaved?.shenlunEffort ?? 'low')
 
   const doSave = async (form = aiForm): Promise<boolean> => {
     if (!settings || (!aiDirty && form === aiForm)) return false
@@ -108,9 +154,21 @@ export default function SettingsView() {
           baseUrl: form.baseUrl,
           model: form.model,
           effort: form.effort,
+          shenlunModel: form.shenlunModel,
+          shenlunEffort: form.shenlunEffort,
         })
         setSettings((s) => (s ? { ...s, ai: r.ai } : s))
-        setAiForm((current) => current === form ? { baseUrl: r.ai.baseUrl, model: r.ai.model ?? '', effort: r.ai.effort } : current)
+        setAiForm((current) =>
+          current === form
+            ? {
+                baseUrl: r.ai.baseUrl,
+                model: r.ai.model ?? '',
+                effort: r.ai.effort,
+                shenlunModel: r.ai.shenlunModel ?? '',
+                shenlunEffort: r.ai.shenlunEffort ?? 'low',
+              }
+            : current,
+        )
         setKey((current) => current === key ? '' : current)
         setKeyState({ error: null, saved: true })
         return true
@@ -221,7 +279,7 @@ export default function SettingsView() {
               <label className={styles.field} onBlur={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void doSave()
               }}>
-                <span>模型（各 AI 功能共用这一个）</span>
+                <span>通用模型（行测及未单独配置的模块使用）</span>
                 {modelList && (
                   <div className={styles.keyActions}>
                     <select
@@ -282,6 +340,82 @@ export default function SettingsView() {
                   </>
                 )}
               </div>
+              <label
+                className={styles.field}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void doSave()
+                }}
+              >
+                <span>申论专用模型（留空则跟随上方通用模型）</span>
+                {modelList && (
+                  <div className={styles.keyActions}>
+                    <select
+                      className={styles.select}
+                      aria-label="申论专用模型"
+                      value={aiForm.shenlunModel}
+                      onChange={(e) => {
+                        const form = { ...aiForm, shenlunModel: e.target.value }
+                        setAiForm(form)
+                        setKeyState((s) => ({ ...s, saved: false }))
+                        void doSave(form)
+                      }}
+                    >
+                      <option value="">（跟随通用模型）</option>
+                      {aiForm.shenlunModel && !modelList.includes(aiForm.shenlunModel) && (
+                        <option value={aiForm.shenlunModel}>{aiForm.shenlunModel}（手动填的）</option>
+                      )}
+                      {modelList.map((id) => (
+                        <option key={id} value={id}>
+                          {id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {!modelList && (
+                  <input
+                    className={styles.input}
+                    aria-label="申论专用模型"
+                    placeholder="留空跟随通用模型，例如 glm-5.4"
+                    value={aiForm.shenlunModel}
+                    onChange={(e) => {
+                      setAiForm((f) => ({ ...f, shenlunModel: e.target.value }))
+                      setKeyState((s) => ({ ...s, saved: false }))
+                    }}
+                  />
+                )}
+              </label>
+              {shenlunModel && (
+                <div className={styles.field}>
+                  <span>申论思考深度</span>
+                  {shenlunEfforts === null ? (
+                    <p className={styles.status} role="status">正在确认这个模型支持哪几档…</p>
+                  ) : shenlunEfforts.efforts.length === 0 ? (
+                    <p className={styles.status}>
+                      这个模型不能调思考深度{shenlunEfforts.source === 'unknown' ? '' : '，想不想、想多久由模型自己决定'}
+                    </p>
+                  ) : (
+                    <>
+                      <Cells
+                        min={84}
+                        label="申论思考深度"
+                        value={[aiForm.shenlunEffort]}
+                        onChange={([e]) => {
+                          if (!e) return
+                          const form = { ...aiForm, shenlunEffort: e }
+                          setAiForm(form)
+                          setKeyState((s) => ({ ...s, saved: false }))
+                          void doSave(form)
+                        }}
+                        options={shenlunEfforts.efforts.map((value) => ({ value, label: EFFORT_LABELS[value] }))}
+                      />
+                      {shenlunEfforts.source === 'unknown' && (
+                        <p className={styles.status}>没能确认这个模型认哪几档，先按通用的三档给；服务不认的话，生成时会报错</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
               <label className={styles.field} onBlur={(e) => {
                 if (e.target instanceof HTMLInputElement) void doSave()
               }}>

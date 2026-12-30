@@ -27,57 +27,11 @@
   font-weight: 600;
 }
 
-.basisPreview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.pill {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  padding: 2px 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--paper);
-  color: var(--ink-2);
-  font-size: 11px;
-}
-
-.pillWarn {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.pillOk {
-  border-color: var(--ok);
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-
-.noteInputRow {
+.headActions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-}
-
-.noteInput {
-  flex: 1 1 220px;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 13px;
-  outline: none;
-}
-
-.noteInput:focus {
-  border-color: var(--accent);
-  background: var(--surface);
 }
 
 .warnBox {
@@ -118,7 +72,7 @@
 .scoreBanner {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 18px;
+  gap: 10px 16px;
   align-items: baseline;
   padding: 12px 14px;
   border: 1px solid var(--line-strong);
@@ -140,6 +94,20 @@
   font-weight: 600;
 }
 
+.maxScore {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.lowConfTag {
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .overall {
   color: var(--ink);
   font-size: 14px;
@@ -152,11 +120,41 @@
   gap: 6px;
 }
 
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+
 .sectionTitle {
   color: var(--ink-3);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.14em;
+}
+
+.sectionHint {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+/* 主要失分项与可选微调的视觉分层（无圆角，左细线区分优先级） */
+.lossSection {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--bad);
+  background: var(--paper);
+}
+
+.lossTitle {
+  color: var(--bad);
+}
+
+.optionalSection {
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  background: var(--paper);
 }
 
 .list {
@@ -169,6 +167,10 @@
 
 .list li {
   margin-bottom: 4px;
+}
+
+.optionalList {
+  color: var(--ink-2);
 }
 
 .para {
@@ -249,11 +251,17 @@
   align-items: flex-end;
 }
 
+/* 发送按钮和单行输入框同高（36px）：多行时靠 flex-end 贴底，与 AiExplain 同款 */
+.chatForm :global(.btn--sm) {
+  height: 36px;
+}
+
 .chatInput {
   flex: 1;
   min-height: 36px;
   max-height: 120px;
-  padding: 8px 10px;
+  /* 垂直内边距 7px：要装得下 13px 字号 ×1.5 行高（19.5px）+边框，否则内容把实际高度撑过 36px，与发送按钮差 2px */
+  padding: 7px 10px;
   border: 1px solid var(--line-strong);
   background: var(--paper);
   color: var(--ink);

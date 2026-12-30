@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { migrate } from './migrate'
 import type { ApiDeps } from './routes'
 import { pendingLines } from './sync/records'
-import { applyAiConfig, getAiConfig } from './settings'
+import { applyAiConfig, getAiConfig, getShenlunAiConfig } from './settings'
 
 test('AI reasoning effort 持久化，旧配置使用 low 默认值，非法修改不写入', async () => {
   using db = new DatabaseSync(':memory:')
@@ -71,4 +71,40 @@ test('AI 配置的每次保存都带着更新时间，能被同步层按记录�
     assert.ok(l.u > 0, `记录 ${l.id} 没带更新时间`)
     assert.ok((l.c as { value: string }).value, `记录 ${l.id} 没带值`)
   }
+})
+
+test('申论专用模型与思考深度：未配时跟随通用配置，配置后独立生效并归一，清空回退', async () => {
+  using db = new DatabaseSync(':memory:')
+  migrate(db)
+  const never: typeof fetch = async () => {
+    throw new Error('内置规则查得到的型号不该联网')
+  }
+  const deps = { db, secrets: { async get() { return null }, async set() {}, async delete() {} }, fetchImpl: never } as unknown as ApiDeps
+  const baseUrl = 'https://open.bigmodel.cn/api/paas/v4'
+
+  assert.equal((await applyAiConfig(deps, { baseUrl, model: 'glm-5.3-flash', effort: 'low' })).ok, true)
+  assert.deepEqual(getShenlunAiConfig(db), {
+    baseUrl,
+    endpoint: `${baseUrl}/chat/completions`,
+    model: 'glm-5.3-flash',
+    effort: 'low',
+  })
+
+  // 单独给申论配 glm-5.4 + medium（自动归一为 high），通用模型不受影响
+  assert.equal(
+    (await applyAiConfig(deps, { baseUrl, model: 'glm-5.3-flash', effort: 'low', shenlunModel: 'glm-5.4', shenlunEffort: 'medium' })).ok,
+    true,
+  )
+  assert.equal(getAiConfig(db).model, 'glm-5.3-flash')
+  assert.equal(getAiConfig(db).effort, 'low')
+  assert.equal(getShenlunAiConfig(db).model, 'glm-5.4')
+  assert.equal(getShenlunAiConfig(db).effort, 'high')
+
+  // 清空申论专用模型后回退跟随通用配置
+  assert.equal(
+    (await applyAiConfig(deps, { baseUrl, model: 'glm-5.3-flash', effort: 'low', shenlunModel: '' })).ok,
+    true,
+  )
+  assert.equal(getAiConfig(db).shenlunModel, null)
+  assert.equal(getShenlunAiConfig(db).model, 'glm-5.3-flash')
 })

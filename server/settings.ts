@@ -47,6 +47,14 @@ const SaveConfig = z.object({
     .refine((v) => !v || /^[\w.:-]+$/.test(v), '模型名里只能有字母、数字和 . : - _')
     .optional(),
   effort: z.custom<ReasoningEffort>((v) => isEffort(v), '思考深度的取值不对').default('low'),
+  /** 申论专用模型；不传表示不动，空字符串表示跟随通用模型 */
+  shenlunModel: z
+    .string()
+    .trim()
+    .max(80)
+    .refine((v) => !v || /^[\w.:-]+$/.test(v), '申论模型名里只能有字母、数字和 . : - _')
+    .optional(),
+  shenlunEffort: z.custom<ReasoningEffort>((v) => isEffort(v), '申论思考深度的取值不对').optional(),
 })
 
 /** 保存设置接口的请求体：密钥只在真填了的时候保存，方便只改地址或模型 */
@@ -72,6 +80,10 @@ export interface AiConfig {
   baseUrl: string
   model: string | null
   effort: ReasoningEffort
+  /** 申论专用模型（null 表示跟随通用 model） */
+  shenlunModel: string | null
+  /** 申论专用思考深度（仅在 shenlunModel 非空时生效） */
+  shenlunEffort: ReasoningEffort
   /** 完整的 chat/completions 地址，AI 客户端直接用 */
   endpoint: string
 }
@@ -80,11 +92,33 @@ export interface AiConfig {
 export function getAiConfig(db: ApiDeps['db']): AiConfig {
   const baseUrl = (setting(db, 'ai.baseUrl') || DEFAULT_AI_BASE_URL).replace(/\/+$/, '')
   const stored = setting(db, 'ai.effort')
+  const storedShenlunEffort = setting(db, 'ai.shenlun.effort')
   return {
     baseUrl,
     model: setting(db, 'ai.model') || null,
     effort: stored && isEffort(stored) ? stored : 'low',
+    shenlunModel: setting(db, 'ai.shenlun.model') || null,
+    shenlunEffort: storedShenlunEffort && isEffort(storedShenlunEffort) ? storedShenlunEffort : 'low',
     endpoint: `${baseUrl}/chat/completions`,
+  }
+}
+
+/** 读出申论实际生效的 AI 配置：配置了申论专用模型时用专用模型+深度，否则跟随通用配置 */
+export function getShenlunAiConfig(db: ApiDeps['db']): Pick<AiConfig, 'baseUrl' | 'endpoint' | 'model' | 'effort'> {
+  const cfg = getAiConfig(db)
+  if (cfg.shenlunModel) {
+    return {
+      baseUrl: cfg.baseUrl,
+      endpoint: cfg.endpoint,
+      model: cfg.shenlunModel,
+      effort: cfg.shenlunEffort,
+    }
+  }
+  return {
+    baseUrl: cfg.baseUrl,
+    endpoint: cfg.endpoint,
+    model: cfg.model,
+    effort: cfg.effort,
   }
 }
 
@@ -117,5 +151,26 @@ export async function applyAiConfig(deps: ApiDeps, body: unknown): Promise<{ ok:
   setSetting(deps.db, 'ai.baseUrl', baseUrl)
   setSetting(deps.db, 'ai.model', model)
   setSetting(deps.db, 'ai.effort', effort)
+
+  // 申论独立模型/深度：仅当调用方传入时更新，保持未传旧客户端的同步记录精简
+  if (config.data.shenlunModel !== undefined || config.data.shenlunEffort !== undefined) {
+    const prev = getAiConfig(deps.db)
+    const shenlunModel = config.data.shenlunModel !== undefined ? config.data.shenlunModel : (prev.shenlunModel ?? '')
+    let shenlunEffort = config.data.shenlunEffort ?? prev.shenlunEffort
+    if (shenlunModel) {
+      const support = await effortSupport({
+        baseUrl,
+        model: shenlunModel,
+        apiKey: (await deps.secrets.get(AI_KEY_NAME)) ?? null,
+        fetchImpl: deps.fetchImpl,
+      })
+      if (support.source !== 'unknown' && support.efforts.length) {
+        shenlunEffort = nearestEffort(shenlunEffort, support.efforts)!
+      }
+    }
+    if (config.data.shenlunModel !== undefined) setSetting(deps.db, 'ai.shenlun.model', shenlunModel)
+    if (config.data.shenlunEffort !== undefined || shenlunModel) setSetting(deps.db, 'ai.shenlun.effort', shenlunEffort)
+  }
+
   return { ok: true }
 }

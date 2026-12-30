@@ -9,7 +9,15 @@ export function registerSettings(api: Hono, deps: ApiDeps): void {
   const ai = async (): Promise<AiSettings> => {
     const key = await deps.secrets.get(AI_KEY_NAME)
     const cfg = getAiConfig(deps.db)
-    return { configured: !!key, hint: key ? `····${key.slice(-4)}` : null, baseUrl: cfg.baseUrl, model: cfg.model, effort: cfg.effort }
+    return {
+      configured: !!key,
+      hint: key ? `····${key.slice(-4)}` : null,
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+      effort: cfg.effort,
+      shenlunModel: cfg.shenlunModel,
+      shenlunEffort: cfg.shenlunEffort,
+    }
   }
 
   api.get('/settings', async (c) => {

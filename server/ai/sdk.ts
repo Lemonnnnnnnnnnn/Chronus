@@ -16,7 +16,6 @@ export interface SdkAiConfig {
 export interface SdkTextOptions {
   model: string
   messages: ChatMessage[]
-  maxTokens?: number
   timeoutMs?: number
   signal?: AbortSignal
   json?: boolean
@@ -99,7 +98,6 @@ export async function* streamAiText(config: SdkAiConfig, options: SdkTextOptions
       model: createAiModel(config, options.model, options.json),
       instructions: options.messages.filter((message) => message.role === 'system').map((message) => String(message.content)).join('\n') || undefined,
       messages: toModelMessages(options.messages.filter((message) => message.role !== 'system')),
-      maxOutputTokens: options.maxTokens ?? 4096,
       abortSignal: signal,
       maxRetries: 0,
       providerOptions: providerOptions(config),
@@ -123,7 +121,6 @@ export async function generateAiText(config: SdkAiConfig, options: SdkTextOption
       model: createAiModel(config, options.model, options.json),
       instructions: options.messages.filter((message) => message.role === 'system').map((message) => String(message.content)).join('\n') || undefined,
       messages: toModelMessages(options.messages.filter((message) => message.role !== 'system')),
-      maxOutputTokens: options.maxTokens ?? 4096,
       abortSignal: signal,
       maxRetries: 0,
       providerOptions: providerOptions(config),

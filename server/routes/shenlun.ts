@@ -10,7 +10,7 @@ import { AI_KEY_NAME, AiNotConfiguredError, getCached, inputHash, runTask, type 
 import { SHENLUN_ASK } from '../ai/tasks/shenlun-ask'
 import { SHENLUN_GRADE, type ShenlunGradeInput } from '../ai/tasks/shenlun-grade'
 import { newId } from '../ids'
-import { getAiConfig, type AiConfig } from '../settings'
+import { getShenlunAiConfig, type AiConfig } from '../settings'
 import {
   activeRubricsForModule,
   computeShenlunStats,
@@ -273,7 +273,7 @@ function buildGradeContext(
  * 申论全部 HTTP 接口：/api/shenlun/*
  */
 export function registerShenlun(api: Hono, deps: ApiDeps): void {
-  const effortFor = async (cfg: AiConfig): Promise<ReasoningEffort | null> => {
+  const effortFor = async (cfg: Pick<AiConfig, 'baseUrl' | 'model' | 'effort'>): Promise<ReasoningEffort | null> => {
     if (!cfg.model) return null
     return effortToSend(
       cfg.effort,
@@ -287,7 +287,7 @@ export function registerShenlun(api: Hono, deps: ApiDeps): void {
   }
 
   const aiDeps = async (): Promise<AiDeps> => {
-    const cfg = getAiConfig(deps.db)
+    const cfg = getShenlunAiConfig(deps.db)
     return {
       db: deps.db,
       secrets: deps.secrets,
@@ -535,7 +535,7 @@ export function registerShenlun(api: Hono, deps: ApiDeps): void {
   api.post('/shenlun/ai/grade', async (c) => {
     const parsed = GradeBody.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: 'invalid_body', message: parsed.error.issues[0]?.message }, 400)
-    const cfg = getAiConfig(deps.db)
+    const cfg = getShenlunAiConfig(deps.db)
     if (!cfg.model) return c.json({ error: 'model_not_configured', message: '请先在「设置 → AI 解析」里选择模型' }, 400)
     const effort = await effortFor(cfg)
     const ctx = buildGradeContext(deps, parsed.data.attemptId, {
@@ -603,7 +603,7 @@ export function registerShenlun(api: Hono, deps: ApiDeps): void {
         : ''
     if (!latest || !question || question.length > 1000) return c.json({ error: 'question_required' }, 400)
 
-    const cfg = getAiConfig(deps.db)
+    const cfg = getShenlunAiConfig(deps.db)
     if (!cfg.model) return c.json({ error: 'model_not_configured', message: '请先在「设置 → AI 解析」里选择模型' }, 400)
     const apiKey = await deps.secrets.get(AI_KEY_NAME)
     if (!apiKey) return c.json({ error: 'ai_not_configured' }, 403)
@@ -647,7 +647,6 @@ export function registerShenlun(api: Hono, deps: ApiDeps): void {
         model: createAiModel(sdk, cfg.model),
         instructions: system?.role === 'system' ? system.content : undefined,
         messages: prompt,
-        maxOutputTokens: SHENLUN_ASK.maxTokens ?? 4096,
         abortSignal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(90_000)]),
         maxRetries: 0,
         providerOptions: aiProviderOptions(sdk),

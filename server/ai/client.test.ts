@@ -45,6 +45,7 @@ test('AI SDK 兼容 provider 保留 JSON、图像、鉴权和 effort 配置', as
   assert.deepEqual(body.thinking, { type: 'enabled' })
   assert.deepEqual(body.reasoning_effort, 'high')
   assert.deepEqual(body.response_format, { type: 'json_object' })
+  assert.equal('max_tokens' in body, false)
   assert.equal(body.messages[1].content[1].image_url.url, 'data:image/png;base64,aGVsbG8=')
 })
 

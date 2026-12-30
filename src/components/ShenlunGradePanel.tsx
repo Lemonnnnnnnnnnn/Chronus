@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
 import { Streamdown } from 'streamdown'
@@ -21,7 +21,6 @@ interface ShenlunGradePanelProps {
   attempt: ShenlunAttempt
   hasBankRef: boolean
   userRefCount: number
-  activeRubricCount: number
   onGraded: (updated: ShenlunAttempt) => void
   onNeedRefAnswer: () => void
   noteApi?: RefObject<NoteApi | null>
@@ -29,40 +28,48 @@ interface ShenlunGradePanelProps {
 
 /**
  * 申论 AI 批改与多轮追问面板：
- * - 明示本次批改用到的依据（参考答案来源、低置信度试评标记、启用的评分准则数、模型名）；
- * - 若题库和用户都无参考答案，先明确提示，可选择去补充答案或主动触发「仅基于材料试评」；
- * - 批改后可在下方持续多轮流式追问，并支持一键把问答记入个人笔记。
+ * - 答题页聚焦评分与修改建议本身，不展示评分准则、本次依据、模型名等配置元信息（这些统一在独立页面管理）；
+ * - 区分「主要失分项（硬伤）」与「可选微调（不确定是否设采分点 / 视字数取舍）」；
+ * - 若题库和用户都无参考答案，提示去补充答案或主动触发「仅基于材料试评（低置信度）」。
  */
 export default function ShenlunGradePanel({
   attempt,
   hasBankRef,
   userRefCount,
-  activeRubricCount,
   onGraded,
   onNeedRefAnswer,
   noteApi,
 }: ShenlunGradePanelProps) {
-  const [questionNote, setQuestionNote] = useState(attempt.grade?.questionNote ?? '')
   const [grading, setGrading] = useState(false)
   const [error, setError] = useState('')
   const [needRefPrompt, setNeedRefPrompt] = useState(false)
-  const [cachedHint, setCachedHint] = useState(false)
   const [askText, setAskText] = useState('')
   const [historyReady, setHistoryReady] = useState(false)
   const [copiedId, setCopiedId] = useState('')
   const [noted, setNoted] = useState<{ id: string; text: string } | null>(null)
   const logRef = useRef<HTMLDivElement>(null)
+  const askInputRef = useRef<HTMLTextAreaElement>(null)
+
+  // 追问输入框自适应内容高：固定单行的话多行内容挤在 36px 里只能滚动，没法总览编辑。
+  // 每次内容变化把高度涨到 scrollHeight，超过 CSS max-height 后转内部滚动；发送清空后缩回单行。
+  // border-box 下 scrollHeight 不含上下边框，补上否则会闪滚动条（同 NoteEditor 源码框）
+  useLayoutEffect(() => {
+    const ta = askInputRef.current
+    if (!ta) return
+    ta.style.height = 'auto'
+    const cs = getComputedStyle(ta)
+    const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
+    ta.style.height = `${ta.scrollHeight + border}px`
+  }, [askText])
 
   const record: ShenlunGradeRecord | null = attempt.grade
   const hasAnyRef = hasBankRef || userRefCount > 0
 
-  // 切换作答版本时重置说明和错误态
+  // 切换作答版本时重置错误态
   useEffect(() => {
-    setQuestionNote(attempt.grade?.questionNote ?? '')
     setError('')
     setNeedRefPrompt(false)
-    setCachedHint(false)
-  }, [attempt.id, attempt.grade?.questionNote])
+  }, [attempt.id])
 
   const transport = useMemo(
     () =>
@@ -119,11 +126,9 @@ export default function ShenlunGradePanel({
     try {
       const res = await api.post<ShenlunGradeResponse>('/api/shenlun/ai/grade', {
         attemptId: attempt.id,
-        questionNote: questionNote.trim() || undefined,
         allowWithoutRef: opts.allowWithoutRef,
         force: opts.force,
       })
-      setCachedHint(res.cached)
       onGraded(res.attempt)
     } catch (err) {
       if (err instanceof ApiError) {
@@ -171,6 +176,8 @@ export default function ShenlunGradePanel({
     setTimeout(() => setNoted((cur) => (cur?.id === m.id ? null : cur)), 2000)
   }
 
+  const optionalTips = record?.grade.optionalTips ?? []
+
   return (
     <section className={styles.panel} aria-label="AI 批改与追问">
       <div className={styles.head}>
@@ -178,13 +185,29 @@ export default function ShenlunGradePanel({
           <Sparkles size={15} strokeWidth={1.75} aria-hidden />
           <span className={styles.title}>AI 申论批改</span>
         </div>
-        <div className={styles.basisPreview}>
-          {hasBankRef && <span className={`${styles.pill} ${styles.pillOk}`}>题库参考答案</span>}
-          {userRefCount > 0 && <span className={`${styles.pill} ${styles.pillOk}`}>补充答案 {userRefCount} 份</span>}
-          {!hasAnyRef && <span className={`${styles.pill} ${styles.pillWarn}`}>无参考答案</span>}
-          <span className={styles.pill}>
-            评分准则 {activeRubricCount > 0 ? `已启用 ${activeRubricCount} 条` : '未设置（可选）'}
-          </span>
+        <div className={styles.headActions}>
+          {hasAnyRef && (
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              disabled={grading}
+              onClick={() => void runGrade({ force: false })}
+            >
+              {grading ? '批改中…' : record ? '重新评估' : '开始 AI 批改'}
+            </button>
+          )}
+          {record && (
+            <button
+              type="button"
+              className="btn btn--sm"
+              disabled={grading}
+              title="跳过缓存，重新调用模型生成一版批改"
+              onClick={() => void runGrade({ force: true, allowWithoutRef: !hasAnyRef })}
+            >
+              <RefreshCw size={12} aria-hidden />
+              <span>强制重评</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -213,40 +236,6 @@ export default function ShenlunGradePanel({
         </div>
       )}
 
-      <div className={styles.noteInputRow}>
-        <input
-          type="text"
-          className={styles.noteInput}
-          value={questionNote}
-          maxLength={300}
-          placeholder="本题专属评分补充说明（可选，如：重点检查公文格式、是否点出核心对策）"
-          aria-label="本题专属评分补充说明"
-          onChange={(e) => setQuestionNote(e.target.value)}
-        />
-        {hasAnyRef && (
-          <button
-            type="button"
-            className="btn btn--primary btn--sm"
-            disabled={grading}
-            onClick={() => void runGrade({ force: false })}
-          >
-            {grading ? '批改中…' : record ? '按当前依据重新评估' : '开始 AI 批改'}
-          </button>
-        )}
-        {record && (
-          <button
-            type="button"
-            className="btn btn--sm"
-            disabled={grading}
-            title="跳过缓存，重新调用模型生成一版批改"
-            onClick={() => void runGrade({ force: true, allowWithoutRef: !hasAnyRef })}
-          >
-            <RefreshCw size={12} aria-hidden />
-            <span>强制重评</span>
-          </button>
-        )}
-      </div>
-
       {needRefPrompt && hasAnyRef === false && (
         <p className={styles.error} role="alert">
           请先补充参考答案，或点击上方「仅基于材料试评（低置信度）」。
@@ -260,36 +249,15 @@ export default function ShenlunGradePanel({
 
       {record && (
         <div className={styles.resultBox}>
-          <div className={styles.basisPreview}>
-            <span className={styles.pill}>本次依据</span>
-            {record.basis.refMode === 'material_only' ? (
-              <span className={`${styles.pill} ${styles.pillWarn}`}>低置信度 · 仅基于材料试评</span>
-            ) : (
-              <span className={`${styles.pill} ${styles.pillOk}`}>
-                参考答案：
-                {[
-                  record.basis.hasBankRef ? '题库' : '',
-                  record.basis.userRefCount > 0 ? `用户补充 ${record.basis.userRefCount} 份` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' + ')}
-              </span>
-            )}
-            <span className={styles.pill}>
-              材料范围：{record.basis.materialScope === 'all' ? '全卷材料' : '本题关联材料'}
-            </span>
-            <span className={styles.pill}>
-              评分准则：{record.basis.rubricCount > 0 ? `应用 ${record.basis.rubricCount} 条` : '未启用'}
-              {record.basis.hasQuestionNote ? ' + 本题补充说明' : ''}
-            </span>
-            {record.model && <span className={`${styles.pill} num`}>{record.model}</span>}
-            {cachedHint && <span className={styles.pill}>命中缓存</span>}
-          </div>
-
           <div className={styles.scoreBanner}>
             <span className={`${styles.scoreRange} num`}>{record.grade.scoreRange}</span>
             <span className={styles.tier}>{record.grade.tier}</span>
-            {attempt.score !== null && <span className="num" style={{ color: 'var(--ink-3)', fontSize: 12 }}>本题满分 {attempt.score} 分</span>}
+            {attempt.score !== null && (
+              <span className={`${styles.maxScore} num`}>本题满分 {attempt.score} 分</span>
+            )}
+            {record.basis.refMode === 'material_only' && (
+              <span className={styles.lowConfTag}>仅基于材料试评（低置信度）</span>
+            )}
           </div>
 
           <div className={styles.section}>
@@ -308,23 +276,49 @@ export default function ShenlunGradePanel({
             </div>
           )}
 
-          <div className={styles.section}>
-            <span className={styles.sectionTitle}>主要不足</span>
-            <ul className={styles.list}>
-              {record.grade.weaknesses.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          </div>
+          {record.grade.weaknesses.length > 0 && (
+            <div className={`${styles.section} ${styles.lossSection}`}>
+              <div className={styles.sectionHead}>
+                <span className={`${styles.sectionTitle} ${styles.lossTitle}`}>主要失分项</span>
+                <span className={styles.sectionHint}>影响分档的核心短板</span>
+              </div>
+              <ul className={styles.list}>
+                {record.grade.weaknesses.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-          <div className={styles.section}>
-            <span className={styles.sectionTitle}>具体修改建议</span>
-            <ul className={styles.list}>
-              {record.grade.suggestions.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          </div>
+          {optionalTips.length > 0 && (
+            <div className={`${styles.section} ${styles.optionalSection}`}>
+              <div className={styles.sectionHead}>
+                <span className={styles.sectionTitle}>可选微调</span>
+                <span className={styles.sectionHint}>不确定是否设采分点 · 视字数取舍</span>
+              </div>
+              <ul className={`${styles.list} ${styles.optionalList}`}>
+                {optionalTips.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {record.grade.suggestions.length > 0 && (
+            <div className={styles.section}>
+              <div className={styles.sectionHead}>
+                <span className={styles.sectionTitle}>具体修改建议</span>
+                {attempt.wordLimit !== null && (
+                  <span className={`${styles.sectionHint} num`}>严守 {attempt.wordLimit} 字上限</span>
+                )}
+              </div>
+              <ul className={styles.list}>
+                {record.grade.suggestions.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className={styles.section}>
             <span className={styles.sectionTitle}>
@@ -400,6 +394,7 @@ export default function ShenlunGradePanel({
 
         <form className={styles.chatForm} onSubmit={submitAsk}>
           <textarea
+            ref={askInputRef}
             className={styles.chatInput}
             rows={1}
             value={askText}

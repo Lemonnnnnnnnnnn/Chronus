@@ -211,7 +211,6 @@ export function registerAi(api: Hono, deps: ApiDeps): void {
         model: createAiModel(sdk, cfg.model),
         instructions: system?.role === 'system' ? system.content : undefined,
         messages: prompt,
-        maxOutputTokens: XINGCE_ASK.maxTokens ?? 4096,
         abortSignal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(90_000)]),
         maxRetries: 0,
         providerOptions: aiProviderOptions(sdk),
@@ -302,7 +301,6 @@ export function registerAi(api: Hono, deps: ApiDeps): void {
       await generateAiText({ apiKey, fetchImpl: deps.fetchImpl, endpoint: `${baseUrl}/chat/completions`, reasoningEffort: effort }, {
         model,
         messages: [{ role: 'user', content: '请只回复两个字：收到' }],
-        maxTokens: 1024,
         timeoutMs: 30_000,
       })
       return c.json({ ok: true, model, ms: Date.now() - started })
