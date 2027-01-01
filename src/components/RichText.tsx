@@ -17,7 +17,7 @@ export interface AnnotationDraft {
 interface RichTextProps {
   html: string
   className?: string
-  /** 批注挂在哪一段（analysis / stem / material）。带 annotations 才启用批注 */
+  /** 批注挂在哪一段（analysis / stem / material）。带 annotations 才启用批注；还决定横线画到什么范围 */
   field?: string
   /** 属于这一段的批注（调用方按 field 过滤好） */
   annotations?: Annotation[]
@@ -132,7 +132,11 @@ function anchor(root: HTMLElement, a: Annotation): void {
  * 放大层挂在整个页面的最外层，不会被吸顶、吸底的栏压住。
  */
 export default function RichText({ html, className, field, annotations, onCreate, onUpdate, onRemove }: RichTextProps) {
-  const clean = useMemo(() => renderHtml(html), [html])
+  // 横线：题干连最开头的空位一起画，解析只画句中的（引用题干的地方），选项和材料不画
+  const clean = useMemo(
+    () => renderHtml(html, { blanks: field === 'stem' ? 'leading' : field === 'analysis' ? 'inline' : undefined }),
+    [html, field],
+  )
   const ref = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState<string | null>(null)
   // 划词后的颜色工具条：记着草稿和摆放位置（视口坐标）

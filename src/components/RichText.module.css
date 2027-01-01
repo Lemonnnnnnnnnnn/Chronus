@@ -11,8 +11,11 @@
   margin-top: 0.7em;
 }
 
-.rich u {
-  text-decoration-color: var(--line-strong);
+/* 题库里 <u> 包着的横线，和 blanks.ts 标出来的 .blank（一串 NBSP）画成同一种线。
+   用 ink-3 而不是发丝线的 line-strong：横线是题目内容，要一眼看得出是空位，暗色下也是 */
+.rich u,
+.rich :global(.blank) {
+  text-decoration-color: var(--ink-3);
   text-decoration-line: underline;
   text-underline-offset: 4px;
 }

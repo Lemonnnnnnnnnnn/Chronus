@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { normalizeHtml } from './html-normalize'
 import { decideMaterial, MATERIAL_DEPENDS, shouldRelabelToZiliao } from './material-noise'
 
 /**
@@ -107,24 +108,6 @@ function stripCallouts(html: string): string {
     .replace(/(?:^|\n)\s*> \[!\w+\][^\n]*(?:\n\s*>[^\n]*)*/g, '')
     .replace(/\s+$/, '')
   return stripped === before ? html : stripped
-}
-
-/**
- * 纯文本里的换行在 HTML 里会折叠成空格。
- * 已经有块级标签的原样返回；纯文本（可能带 <br>）按换行拆成一段一个 <p>——
- * 题干末尾的设问句、解析里逐项的说明，原来都是靠 <br> 隔开的。
- */
-function normalizeHtml(html: string): string {
-  let h = html.trim()
-  if (!h) return ''
-  h = h.replace(/\r\n?/g, '\n')
-  if (/<(p|div|table|ul|ol)\b/i.test(h)) return h
-  return h
-    .split(/<br\s*\/?>|\n/i)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => `<p>${s}</p>`)
-    .join('')
 }
 
 /** 把 HTML 里的题库图片地址改成应用内的地址，并把用到的图片复制过来；找不到的图片换成占位文字 */

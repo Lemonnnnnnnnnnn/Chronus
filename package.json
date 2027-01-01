@@ -25,6 +25,7 @@
     "bank:publish": "tsx scripts/publish-bank.ts",
     "bank:patch-callouts": "tsx scripts/patch-bank-callouts.ts",
     "bank:patch-taxonomy": "tsx scripts/patch-bank-taxonomy.ts",
+    "bank:patch-leading-blank": "tsx scripts/patch-bank-leading-blank.ts",
     "fake:github": "tsx scripts/fake-github.ts",
     "icon": "node scripts/build-icon.mjs"
   },
