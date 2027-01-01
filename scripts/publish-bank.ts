@@ -162,17 +162,28 @@ async function main(): Promise<void> {
       return false
     }
   }
-  /** 新建或者覆盖仓库里的一个文本文件 */
+  /** 新建或者覆盖仓库里的一个文本文件。
+ *  各台设备的记录同步也在往这个仓库提交，读 sha 和 PUT 之间夹进一次 sync 提交就会 409，重读再试 */
   const putFile = (path: string, content: string, message: string): void => {
     const file = `repos/${owner}/${repo}/contents/${path}`
-    const put = ['-X', 'PUT', file, '-f', `message=${message}`, '-f', `content=${Buffer.from(content, 'utf8').toString('base64')}`]
-    try {
-      const sha = (JSON.parse(api([file])) as { sha?: string }).sha
-      if (sha) put.push('-f', `sha=${sha}`)
-    } catch {
-      /* 文件还不存在 */
+    const body = ['-f', `message=${message}`, '-f', `content=${Buffer.from(content, 'utf8').toString('base64')}`]
+    for (let attempt = 1; ; attempt++) {
+      const put = ['-X', 'PUT', file, ...body]
+      try {
+        const sha = (JSON.parse(api([file])) as { sha?: string }).sha
+        if (sha) put.push('-f', `sha=${sha}`)
+      } catch {
+        /* 文件还不存在 */
+      }
+      try {
+        api(put)
+        return
+      } catch (err) {
+        if (attempt >= 5 || !/HTTP 409/.test(String(err))) throw err
+        console.warn(`写入 ${path} 撞上了记录同步的提交，第 ${attempt} 次重试`)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)
+      }
     }
-    api(put)
   }
 
   // Release 必须挂在某个提交上，空仓库建不了：先放一份说明文件当作首个提交

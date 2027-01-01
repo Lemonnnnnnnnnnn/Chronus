@@ -370,7 +370,8 @@ function BankRow({ bank, job, onInstall }: { bank: BankState; job: BankJob | nul
           有新版本 <b className="num">{bank.update.version}</b> · {mb(bank.update.bytes)}
         </>
       )
-    } else sub = '已是最新'
+    } else if (bank.unpublished) sub = <>本地改动还没发布，远端还是 <b className="num">{bank.unpublished.version}</b></>
+    else sub = '已是最新'
   } else {
     main = <span className={styles.lead}>还没有安装</span>
     if (bank.update) sub = `可安装 ${bank.update.version} · ${formatCount(bank.update.questions)} 题 · ${mb(bank.update.bytes)}`

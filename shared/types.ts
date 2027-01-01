@@ -612,8 +612,10 @@ export interface BankUpdate {
 export interface BankState {
   subject: Subject
   installed: BankStatus | null
-  /** 远端的版本和本地的不一样（或者本地还没装） */
+  /** 远端比本地新（或者本地还没装、或者分不出先后）：可以下载 */
   update: BankUpdate | null
+  /** 本地比远端新：在这台机器上改过题库还没发布。不提示更新，一下载就把本地改动覆盖了 */
+  unpublished: { version: string } | null
 }
 
 export interface SyncStatus {

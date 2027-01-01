@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib'
 import type { Health, Subject, SyncStatus } from '../../shared/types'
 import { createApp, type ChronusApp } from '../index'
 import { createFileSecretStore } from '../secrets'
-import { BANK_MANIFEST_PATH, packageBytes, type BankManifest } from './bank'
+import { BANK_MANIFEST_PATH, compareBank, packageBytes, type BankManifest } from './bank'
 import { createFakeGitHub, fetchFromFake, type FakeAsset, type FakeGitHub } from './fakeGitHub'
 import { writePack } from './pack'
 
@@ -431,6 +431,52 @@ test('gzip 压缩题库与跨 Release 复用图片包：已有同校验图片包
   } finally {
     await existing.close()
     await fresh.close()
+    rmSync(work, { recursive: true, force: true })
+  }
+})
+
+test('compareBank：版本相同算一样；不同时比构建时间，比不出先后按远端新', () => {
+  assert.equal(compareBank({ version: 'a', builtAt: '2026-12-05T00:00:00.000Z' }, { version: 'a' }), 'same')
+  // 远端发布时间晚于本地构建时间：有新版本
+  assert.equal(compareBank({ version: 'a', builtAt: '2026-12-05T00:00:00.000Z' }, { version: 'b', builtAt: '2026-12-06T00:00:00.000Z' }), 'remote')
+  // 本地构建时间晚于远端发布时间：本地改过还没发布
+  assert.equal(compareBank({ version: 'b', builtAt: '2026-12-07T00:00:00.000Z' }, { version: 'a', builtAt: '2026-12-06T00:00:00.000Z' }), 'local')
+  // 清单没带时间、本地时间读不出、恰好相同：分不出先后，按远端新
+  assert.equal(compareBank({ version: 'a', builtAt: '2026-12-05T00:00:00.000Z' }, { version: 'b' }), 'remote')
+  assert.equal(compareBank({ version: 'a', builtAt: '' }, { version: 'b', builtAt: '2026-12-06T00:00:00.000Z' }), 'remote')
+  assert.equal(compareBank({ version: 'a', builtAt: '2026-12-05T00:00:00.000Z' }, { version: 'b', builtAt: '2026-12-05T00:00:00.000Z' }), 'remote')
+})
+
+test('本地题库比远端新（在这台机器上改过没发布）：不提示更新、标成未发布；远端再发布后又恢复提示', async () => {
+  const work = mkdtempSync(path.join(tmpdir(), 'chronus-bundle-'))
+  const h = harness()
+  try {
+    const remote = await makeBundle(path.join(work, 'v1'), '2026.11.01+remote')
+    // 远端是 11 月发布的；makeBank 给本地库写的 built_at 是 12-05，比远端新
+    remote.manifest.subjects.xingce!.builtAt = '2026-11-01T00:00:00.000Z'
+    publish(h.gh, remote)
+    // 本地是就地修补过的另一个版本，要在应用启动之前放好
+    const bankDir = path.join(h.dataDir, 'bank', 'xingce')
+    mkdirSync(bankDir, { recursive: true })
+    writeFileSync(path.join(bankDir, 'xingce.db'), makeBank(work, '2026.12.05+local', 3))
+    h.restart()
+    assert.equal((await h.call('PUT', '/api/sync/token', { token: TOKEN })).status, 200)
+    assert.equal((await h.call('POST', '/api/sync/run')).status, 200)
+    let s = await h.status()
+    assert.equal(s.bank[0]!.installed?.version, '2026.12.05+local')
+    assert.equal(s.bank[0]!.update, null)
+    assert.deepEqual(s.bank[0]!.unpublished, { version: '2026.11.01+remote' })
+
+    // 远端发布了更新的版本（发布时间晚于本地构建时间）：恢复成有新版本
+    const next = await makeBundle(path.join(work, 'v2'), '2026.12.06+next')
+    next.manifest.subjects.xingce!.builtAt = '2026-12-06T00:00:00.000Z'
+    publish(h.gh, next)
+    assert.equal((await h.call('POST', '/api/sync/run')).status, 200)
+    const after = await h.status()
+    assert.equal(after.bank[0]!.update?.version, '2026.12.06+next')
+    assert.equal(after.bank[0]!.unpublished, null)
+  } finally {
+    await h.close()
     rmSync(work, { recursive: true, force: true })
   }
 })

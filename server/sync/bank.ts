@@ -53,6 +53,22 @@ export const BankManifestSchema = z.object({
 export type BankPackage = z.infer<typeof BankPackageSchema>
 export type BankManifest = z.infer<typeof BankManifestSchema>
 
+/**
+ * 本地和远端的题库谁的新。版本号一样就是一样；不一样时比时间：本地的 built_at 是题库在本机构建或
+ * 就地修补的时间，远端的 builtAt 是发布时间，两者都是开发机的时钟打出来的，直接比。
+ * 时间读不到或恰好相同就分不出先后，按远端新算——提示一下更新总比漏掉强。
+ */
+export function compareBank(
+  local: { version: string; builtAt: string },
+  remote: { version: string; builtAt?: string },
+): 'same' | 'remote' | 'local' {
+  if (local.version === remote.version) return 'same'
+  const localAt = Date.parse(local.builtAt)
+  const remoteAt = Date.parse(remote.builtAt ?? '')
+  if (Number.isNaN(localAt) || Number.isNaN(remoteAt) || localAt === remoteAt) return 'remote'
+  return remoteAt > localAt ? 'remote' : 'local'
+}
+
 /** 清单里的某个科目；没有这个科目、清单读不了都返回 null */
 export async function readBankPackage(gh: GitHubClient, subject: Subject): Promise<BankPackage | null> {
   const text = await gh.getText(BANK_MANIFEST_PATH).catch((err: unknown) => {

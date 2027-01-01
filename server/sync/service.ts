@@ -7,7 +7,7 @@ import type { BankJob, BankJobState, BankState, BankUpdate, Subject, SyncReport,
 import { getDeviceId, getSyncedAt, getSyncError, pendingCount, runSync, SyncNotConfiguredError, type SyncEngineDeps } from './engine'
 import { createGitHub, GITHUB_TOKEN_NAME, GitHubError, type GitHubClient, type GitHubOptions } from './github'
 import { fetchForGitHub, getGitHubProxy } from './proxy'
-import { installBank, pendingDownloadBytes, readBankPackage, type BankPackage, type InstallEvent } from './bank'
+import { compareBank, installBank, pendingDownloadBytes, readBankPackage, type BankPackage, type InstallEvent } from './bank'
 
 /**
  * 同步服务：管触发时机和状态，真正的同步在 engine.ts 里。
@@ -99,12 +99,16 @@ export class SyncService {
           const installed = this.opts.banks[subject].info
           const pkg = this.packages[subject]
           const dir = path.join(this.opts.dataDir, 'bank', subject)
+          // 没装的直接给安装；装了的按版本和时间比（compareBank）。本地比远端新是在这台机器上改过题库还没发布，
+          // 不提示更新——一点下载就把本地改动覆盖回去了
+          const order = pkg && installed ? compareBank(installed, pkg) : 'remote'
           return {
             subject,
             installed,
-            update: pkg && installed?.version !== pkg.version
+            update: pkg && order === 'remote'
               ? { version: pkg.version, questions: pkg.questions, bytes: pendingDownloadBytes(pkg, dir, subject) }
               : null,
+            unpublished: pkg && order === 'local' ? { version: pkg.version } : null,
           }
         })
         .filter((b) => b.installed !== null || b.update !== null),
