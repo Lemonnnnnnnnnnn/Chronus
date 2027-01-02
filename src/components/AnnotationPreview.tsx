@@ -3,10 +3,13 @@ import 'streamdown/styles.css'
 import 'katex/dist/katex.min.css'
 import { resolveNoteImages } from '../lib/uploads'
 import { cjkPlugin, mathPlugin, normalizeMathDelimiters } from '../lib/markdown'
+import { fitPopover, POPOVER_MARGIN } from '../lib/popover'
 import { STREAMDOWN_TEXT_COLOR_TAGS } from '../lib/noteColor'
 import styles from './AnnotationPreview.module.css'
 
 const MAX_WIDTH = 420
+/** 下方至少有这么高才不翻到高亮上方；真放不下时保住这个数的一半，再小就只能挪进视口 */
+const MIN_ROOM = 160
 
 // 和编辑器解析端同一个 cjk-friendly 扩展，两侧判读一致（见 src/lib/markdown.ts）
 const plugins = { math: mathPlugin, cjk: cjkPlugin }
@@ -34,21 +37,21 @@ export default function AnnotationPreview({
   onLeave: () => void
 }) {
   const vw = window.innerWidth
-  const vh = window.innerHeight
   const width = Math.min(MAX_WIDTH, vw - 16)
-  // 下面放不下就翻到高亮上方。高度取决于内容，不先测量：直接用可用空间卡 max-height，超出滚动
-  const roomBelow = vh - 8 - (below + 6)
-  const roomAbove = above - 6 - 8
-  const up = roomBelow < 160 && roomAbove > roomBelow
+  // 高度取决于内容，不先测量：直接用可用空间卡 max-height，超出滚动。下方连一张小卡都放不下才翻上去
+  const fit = fitPopover(
+    { above, below, vh: window.innerHeight },
+    { prefer: MIN_ROOM, floor: MIN_ROOM / 2 },
+  )
   return (
     <div
       className={styles.root}
       data-annotation-preview=""
       style={{
-        left: Math.max(8, Math.min(left, vw - width - 8)),
-        top: up ? above - 6 : below + 6,
-        maxHeight: Math.max(80, up ? roomAbove : roomBelow),
-        transform: up ? 'translateY(-100%)' : undefined,
+        left: Math.max(POPOVER_MARGIN, Math.min(left, vw - width - POPOVER_MARGIN)),
+        top: fit.top,
+        bottom: fit.bottom,
+        maxHeight: fit.maxHeight,
       }}
       role="tooltip"
       onMouseEnter={onKeep}

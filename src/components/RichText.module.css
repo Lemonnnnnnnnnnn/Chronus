@@ -185,9 +185,11 @@
 }
 
 .notePop .noteEditor {
-  /* 两级类名压过 NoteEditor.module.css 的默认高度：弹层里要写得开、读得全 */
-  min-height: 240px;
-  max-height: 44dvh;
+  /* 两级类名压过 NoteEditor.module.css 的默认高度：弹层里要写得开、读得全。
+     上限由定位逻辑按弹层分到的空间算好（--note-editor-h，卡才不会出视口）；
+     空间够时最少 240，不够时跟着上限一起缩 */
+  min-height: min(240px, var(--note-editor-h));
+  max-height: var(--note-editor-h);
 }
 
 .noteActions {

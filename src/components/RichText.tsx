@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { PenLine } from 'lucide-react'
 import { renderHtml } from '../lib/sanitize'
 import { ANNOTATION_COLORS, type Annotation, type AnnotationColor } from '../../shared/types'
+import { fitPopover, POPOVER_MARGIN } from '../lib/popover'
 import ImageLightbox from './ImageLightbox'
 import NoteEditor from './NoteEditor'
 import styles from './RichText.module.css'
@@ -141,8 +142,8 @@ export default function RichText({ html, className, field, annotations, onCreate
   const [zoom, setZoom] = useState<string | null>(null)
   // 划词后的颜色工具条：记着草稿和摆放位置（视口坐标）
   const [draft, setDraft] = useState<(AnnotationDraft & { x: number; y: number }) | null>(null)
-  // 点了已有高亮后的批注弹层
-  const [active, setActive] = useState<{ id: string; x: number; y: number } | null>(null)
+  // 点了已有高亮后的批注弹层（记高亮在视口里的位置）
+  const [active, setActive] = useState<{ id: string; left: number; above: number; below: number } | null>(null)
   // 刚创建完的那一下 click 不当作「点高亮」
   const lastCreateAt = useRef(0)
   // 「写笔记」创建了批注之后，等它渲染出来就弹开笔记框（按原文匹配刚创建的这条）
@@ -198,7 +199,7 @@ export default function RichText({ html, className, field, annotations, onCreate
       const mark = created && root.querySelector(`mark[data-annotation="${created.id}"]`)
       if (created && mark) {
         const rect = mark.getBoundingClientRect()
-        setActive({ id: created.id, x: rect.left, y: rect.bottom })
+        setActive({ id: created.id, left: rect.left, above: rect.top, below: rect.bottom })
       }
     }
   }, [annoKey, clean, dismissPreview])
@@ -236,7 +237,7 @@ export default function RichText({ html, className, field, annotations, onCreate
     const mark = (e.target as HTMLElement).closest('mark[data-annotation]')
     if (mark && onUpdate) {
       const rect = mark.getBoundingClientRect()
-      setActive({ id: mark.getAttribute('data-annotation')!, x: rect.left, y: rect.bottom })
+      setActive({ id: mark.getAttribute('data-annotation')!, left: rect.left, above: rect.top, below: rect.bottom })
       return
     }
     setActive(null)
@@ -397,8 +398,9 @@ export default function RichText({ html, className, field, annotations, onCreate
         createPortal(
           <NotePopover
             annotation={activeAnnotation}
-            x={active.x}
-            y={active.y}
+            left={active.left}
+            above={active.above}
+            below={active.below}
             onUpdate={onUpdate}
             onRemove={onRemove}
             onClose={() => setActive(null)}
@@ -444,21 +446,34 @@ function toMarkdown(text: string): string {
 
 const NOTE_MAX_LENGTH = 2000
 
+/** 批注弹层除编辑区外的固定开销：上下内边距与边框、色块行、操作行、两道间距（见 .notePop） */
+const NOTE_POPOVER_CHROME = 92
+/** 编辑区不受限时最多占视口这么高；空间不够时随弹层一起缩 */
+const NOTE_EDITOR_MAX_VH = 0.44
+/** 编辑区最少给这么高，再小就没法写；连这点都放不下时弹层宁可盖住高亮 */
+const NOTE_EDITOR_MIN = 120
+
 /**
  * 点了已有高亮：写批注文字、换颜色、删除。
  * 批注文字复用整题笔记的 Milkdown 编辑器（支持 markdown 和 LaTeX），失焦即存，Esc / 卸载时兜底补存。
+ *
+ * 摆放走 fitPopover：下方放不下整张卡就翻到高亮上方，两边都窄就哪边宽用哪边，
+ * 编辑区的高度上限按弹层分到的空间算（--note-editor-h），长笔记在编辑区里滚，卡本身不出视口。
  */
 function NotePopover({
   annotation,
-  x,
-  y,
+  left,
+  above,
+  below,
   onUpdate,
   onRemove,
   onClose,
 }: {
   annotation: Annotation
-  x: number
-  y: number
+  /** 高亮的位置（视口坐标）：左边缘、上边缘、下边缘 */
+  left: number
+  above: number
+  below: number
   onUpdate?: (id: string, patch: { color?: AnnotationColor; note?: string }) => void
   onRemove?: (id: string) => void
   onClose: () => void
@@ -492,12 +507,25 @@ function NotePopover({
       }
     }
   }, [onClose, annotation])
-  const left = Math.max(8, Math.min(x, window.innerWidth - Math.min(560, window.innerWidth - 32) - 8))
-  const top = Math.max(8, Math.min(y + 6, window.innerHeight - 380))
+  const vw = window.innerWidth
+  const width = Math.min(560, vw - 32)
+  // 编辑区不受限时弹层有多高：下方放得下这么高才不翻
+  const natural = NOTE_POPOVER_CHROME + NOTE_EDITOR_MAX_VH * window.innerHeight
+  const fit = fitPopover(
+    { above, below, vh: window.innerHeight },
+    { prefer: natural, floor: NOTE_POPOVER_CHROME + NOTE_EDITOR_MIN, max: natural },
+  )
   return (
     <div
       className={styles.notePop}
-      style={{ left, top }}
+      style={
+        {
+          left: Math.max(POPOVER_MARGIN, Math.min(left, vw - width - POPOVER_MARGIN)),
+          top: fit.top,
+          bottom: fit.bottom,
+          '--note-editor-h': `${fit.maxHeight - NOTE_POPOVER_CHROME}px`,
+        } as CSSProperties
+      }
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose()
